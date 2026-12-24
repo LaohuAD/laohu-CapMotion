@@ -1,5 +1,29 @@
 [
 	{
+		"version": "0.1.7",
+		"publishedAt": "2026-12-22T00:00:00+08:00",
+		"title": {
+			"en": "Record new clips after autosave",
+			"zh-CN": "修复自动保存后无法录制新片段的问题"
+		},
+		"content": {
+			"en": "### Editor\n\n- Recording a new clip, adding it to the timeline and importing video now wait for pending saves and use the latest confirmed project revision.\n- Clip imports check the revision again after copying or converting media to protect concurrent edits.\n- The recording dialog now shows a translated retry button and explains external changes.",
+			"zh-CN": "### 编辑器\n\n- 修复自动保存后点击“录制新片段”出现版本冲突的问题。准备补录、录完追加和导入视频都会等待当前保存完成，并使用最新确认的工程版本。\n- 复制或转换素材后再次核对工程版本，避免覆盖期间发生的其他修改。\n- 修正录制弹窗中的“重试”按钮，遇到外部修改时显示中文提示。"
+		}
+	},
+	{
+		"version": "0.1.6",
+		"publishedAt": "2026-12-13T00:00:00+08:00",
+		"title": {
+			"en": "Camera recording and pause recovery on Mac",
+			"zh-CN": "修复 Mac 摄像头录制中断和暂停后无法继续的问题"
+		},
+		"content": {
+			"en": "### Recording\n\n- Adapts camera frames to the recording size and pixel format when a virtual camera changes its output during MP4 recording.\n- Retries pause and resume commands when the encoder queue is full. Stopping no longer waits for queue space.\n- Releases recording resources before showing error dialogs and prevents late callbacks from stopping a new session.\n\n### Installation\n\n- Keeps the local build cache out of macOS application search to avoid extra CapMotion icons.",
+			"zh-CN": "### 录制\n\n- 虚拟摄像头切换分辨率或像素格式时，自动适配当前 MP4 视频轨，避免画面提前结束。\n- 编码队列满时会重试暂停和继续指令，停止录制时不再卡在等待队列空位的步骤。\n- 录制出错后先释放资源再显示提示，避免旧录制的延迟回调中断新录制。\n\n### 安装\n\n- 本地打包缓存不再以应用形式出现在 Mac 搜索结果中，减少重复图标。"
+		}
+	},
+	{
 		"version": "0.1.5",
 		"publishedAt": "2026-09-19T00:00:00+08:00",
 		"title": {

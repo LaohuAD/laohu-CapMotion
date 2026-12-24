@@ -27,6 +27,64 @@ Start by reading the installed CLI's authoritative contract:
 cap guide --json
 ```
 
+## CapMotion headless capture for agents
+
+For a software walkthrough without taking over the user's mouse, verify that `cap guide --json` lists
+`capture render`. The agent supplies the original pixels and visual marks. CapMotion runs locally and
+does not launch the editor, operate the target application, issue clicks, sample the host keyboard or
+capture the desktop. Only use an independently isolated source while the user works. If that is not
+available, request existing clean footage or state screenshots. Never fall back to normal screen
+recording, physical input, or the separate cap-demo browser automation script.
+
+- With an existing clean MP4, go straight to render. For a continuous external MP4 stream, pipe its
+  bytes to `cap capture ingest --output source.mp4 --json` and close stdin to seal the video.
+- For sparse states, call `cap capture start --session NEW_DIR --frame first.png --cursor absent`,
+  then `cap capture frame --session DIR --frame panel.png --at-ms 1200`. Use
+  `cap capture mark --session DIR --event JSON` for one visual action at a time. Prefer explicit
+  source timestamps to CLI receipt times. Seal with `cap capture stop --session DIR --at-ms 3500`.
+  The returned manifest can be rendered directly. Use equal, even-sized PNGs. Session data is retained.
+- Render with `cap capture render --manifest plan.json --output demo.mp4 --fps 60 --json`.
+  Use an existing user-selected media directory, a new output filename, and local paths. Sources
+  resolve relative to the manifest. Expect a JSON receipt with dimensions, durationMs, sourceSha256,
+  cursorSamples, clicks, zoomSegments, events and any inferred times or warnings. An error exits nonzero.
+
+Example plan for a panel appearing at 1.2 s in a 3.5 s source:
+
+```json
+{
+  "schema": "capmotion.capture/1",
+  "coordinates": "sourceNormalized",
+  "source": {"kind":"video", "path":"source.mp4", "cursor":"absent"},
+  "style": {"cursorFamily":"auto", "cursorSize":120, "smooth":0.85, "ripple":false, "motionBlur":0.2},
+  "events": [
+    {"id":"settings", "kind":"click", "origin":"illustrated", "cursor":"hand",
+     "target":[0.90,0.06,0.05,0.06], "resultAtMs":1200, "resultTarget":[0.26,0.16,0.48,0.68],
+     "camera":"showActionThenResult", "zoom":1.6}
+  ]
+}
+```
+
+Use normalized [left,top,width,height] boxes in the uncropped video, after converting viewport offsets
+and display scale. Each event needs a unique id, kind, origin (measured, annotated or illustrated),
+atMs in source milliseconds, and target except for zoomOut. Keep events ordered. For an illustrated
+click or rightClick the renderer can infer atMs from resultAtMs. Preserve actual atMs/upMs when known.
+Use move, click, rightClick, doubleClick, drag (to box and upMs), type, focus or zoomOut.
+Select arrow, hand or text via cursor. Use zoom and endMs to hold a view through nearby actions,
+then focus on the actual result. Only use focus and zoomOut for cursor:embedded. Prefer a single
+stable view over zooming on every click. Review the approach, press, result and recovery frames.
+
+For screenshots replace source with e.g.
+`{"kind":"frames","cursor":"absent","durationMs":3500,"frames":[{"path":"before.png","atMs":0},{"path":"after.png","atMs":1200}]}`.
+This mode needs ffmpeg with libx264 on PATH or FFMPEG_BIN. PNG/JPEG frames must match dimensions.
+A type mark shows the text pointer and moves it clear. For single-line input, optionally attach
+`"reveal":{"rect":[0.3,0.4,0.2,0.05],"steps":[0.23,0.5,0.75,1],"durationMs":700}`
+to the filled frame after an aligned clean frame. Measure each step at the right edge of a glyph
+group relative to the rect. It progressively reveals actual pixels. Never send typed content,
+passwords or tokens in marks. Do not invent an unseen result. Render revisions from the same source
+without repeating the real action.
+
+## General CLI output
+
 Use `--json` for machine-readable output. Treat stdout as authoritative, stderr as diagnostics, exit code
 `1` as a runtime failure, and exit code `2` as invalid usage. Do not guess output schemas that are available
 from `cap guide --json` or `cap <command> --help`.

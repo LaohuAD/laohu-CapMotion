@@ -1198,6 +1198,7 @@ dependencies = [
  "cap-camera",
  "cap-cli-install",
  "cap-editor",
+ "cap-enc-ffmpeg",
  "cap-export",
  "cap-media-info",
  "cap-motion-cli",

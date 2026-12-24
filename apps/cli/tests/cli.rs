@@ -688,11 +688,14 @@ fn guide_json_is_parseable_and_self_describing() {
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let json = parse_json(&output);
     assert_eq!(json["binary"], "cap");
-    assert_eq!(json["schemaVersion"], 3);
+    assert_eq!(json["schemaVersion"], 5);
     assert!(json["commands"].is_array());
     assert!(json["env"].is_array());
     assert!(json["outputConvention"].is_object());
     let commands = serde_json::to_string(&json["commands"]).unwrap();
+    for command in ["ingest", "start", "mark", "frame", "stop", "render"] {
+        assert!(commands.contains(&format!("capture {command}")));
+    }
     assert!(commands.contains("caps unlock"));
     assert!(commands.contains("caps comments|reactions|update|sharing"));
     assert!(commands.contains("caps import loom"));

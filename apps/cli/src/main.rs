@@ -6,6 +6,7 @@ mod analytics;
 mod atomic;
 mod automation;
 mod caps;
+mod capture;
 mod confirmation;
 mod credentials;
 mod developers;
@@ -200,6 +201,8 @@ enum Commands {
     Presets(PresetsArgs),
     /// Safely create and edit motion animation instances in a '.cap' project
     Motion(cap_motion_cli::MotionArgs),
+    /// Render agent-supplied video or frame streams without host input capture
+    Capture(capture::Capture),
     /// Start a recording or list available capture targets and devices
     Record(RecordArgs),
     /// Capture a still screenshot of a screen or window
@@ -256,7 +259,7 @@ impl Commands {
         // avoidance on Windows.
         matches!(
             self,
-            Self::Export(_) | Self::ExportPreview(_) | Self::Selftest(_)
+            Self::Export(_) | Self::ExportPreview(_) | Self::Selftest(_) | Self::Capture(_)
         )
     }
 }
@@ -755,6 +758,7 @@ async fn run(cli: Cli) -> Result<(), String> {
     };
 
     match command {
+        Commands::Capture(c) => c.run(json).await,
         Commands::Export(e) => e.run(json).await,
         Commands::ExportPreview(e) => e.run().await,
         Commands::Selftest(args) => args.run(json).await,

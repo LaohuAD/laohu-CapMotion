@@ -62,3 +62,18 @@ test("project-window registries exist before single-instance file-open callbacks
 		);
 	}
 });
+
+test("local builds keep the reusable Tauri bundle out of application search", () => {
+	const script = readFileSync(
+		new URL("./build-cap-local.sh", import.meta.url),
+		"utf8",
+	);
+	const cache = script.indexOf('mv "$source_app/Contents" "$cached_app/Contents"');
+	assert.doesNotMatch(script, /mv "\$source_app" "\$cached_app"/);
+	assert.match(script, /mkdir "\$cached_app"/);
+	assert.match(script, /cached_app=".*CapMotion\.noindex"/);
+	assert.ok(cache > script.indexOf("pnpm tauri build"));
+	assert.ok(cache < script.indexOf('/usr/bin/ditto "$cached_app" "$staged_app"'));
+	assert.match(script, /stage_dir=.*\.noindex\//);
+	assert.match(script, /CAP_LOCAL_REUSE_BUILD/);
+});

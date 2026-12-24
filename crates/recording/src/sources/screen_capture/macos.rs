@@ -28,7 +28,7 @@ use tracing::{debug, error, info, warn};
 const MAX_CAPTURE_RESTARTS: u32 = 3;
 const RESTART_DELAY: Duration = Duration::from_secs(2);
 
-struct FrameScaler {
+pub(crate) struct FrameScaler {
     session: arc::R<cidre::vt::PixelTransferSession>,
     pool: arc::R<cv::PixelBufPool>,
 }
@@ -37,15 +37,26 @@ unsafe impl Send for FrameScaler {}
 
 impl FrameScaler {
     fn new(expected_width: usize, expected_height: usize) -> Option<Self> {
+        Self::with_format(expected_width, expected_height, cv::PixelFormat::_420V)
+    }
+
+    pub(crate) fn with_format(
+        expected_width: usize,
+        expected_height: usize,
+        format: cv::PixelFormat,
+    ) -> Option<Self> {
         let mut session = cidre::vt::PixelTransferSession::new().ok()?;
         session.set_scaling_letter_box().ok()?;
         session.set_realtime(true).ok()?;
-        let pool = create_pixel_buffer_pool(expected_width, expected_height)?;
+        let pool = create_pixel_buffer_pool(expected_width, expected_height, format)?;
 
         Some(Self { session, pool })
     }
 
-    fn scale_frame(&self, src_sample_buf: &cm::SampleBuf) -> Option<arc::R<cm::SampleBuf>> {
+    pub(crate) fn scale_frame(
+        &self,
+        src_sample_buf: &cm::SampleBuf,
+    ) -> Option<arc::R<cm::SampleBuf>> {
         let src_image_buf = src_sample_buf.image_buf()?;
         let dst_buf = self.pool.pixel_buf().ok()?;
 
@@ -65,7 +76,11 @@ fn get_pixel_buffer_pool_size() -> usize {
         .unwrap_or(20)
 }
 
-fn create_pixel_buffer_pool(width: usize, height: usize) -> Option<arc::R<cv::PixelBufPool>> {
+fn create_pixel_buffer_pool(
+    width: usize,
+    height: usize,
+    format: cv::PixelFormat,
+) -> Option<arc::R<cv::PixelBufPool>> {
     let min_count = get_pixel_buffer_pool_size();
 
     let min_count_num = cf::Number::from_usize(min_count);
@@ -86,7 +101,7 @@ fn create_pixel_buffer_pool(width: usize, height: usize) -> Option<arc::R<cv::Pi
         cv::pixel_buffer::keys::metal_compatibility().as_ref(),
     ];
     let pixel_buf_attr_values: [&cf::Type; 5] = [
-        cv::PixelFormat::_420V.to_cf_number().as_ref(),
+        format.to_cf_number().as_ref(),
         width_num.as_ref(),
         height_num.as_ref(),
         io_props.as_ref(),

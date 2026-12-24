@@ -1,8 +1,7 @@
-export type EditorRecordingPreparationInput<Config, Target> = {
+export type EditorRecordingPreparationInput<Target> = {
 	projectPath: string;
 	ownerId: string;
 	requestId: string;
-	projectConfig: Config;
 	previousMode: string;
 	shouldStopPlayback: boolean;
 	target: Target | null;
@@ -12,10 +11,10 @@ export type EditorRecordingPreparationInput<Config, Target> = {
 	isProjectCurrent?: (projectPath: string) => boolean;
 };
 
-export type EditorRecordingFlowOperations<Config, Target> = {
+export type EditorRecordingFlowOperations<Target> = {
 	stopPlayback: () => Promise<unknown>;
 	setRecordingMode: (mode: string) => Promise<unknown>;
-	setProjectConfig: (config: Config) => Promise<unknown>;
+	saveProjectNow: () => Promise<unknown>;
 	setEditorRecordingTarget: (
 		projectPath: string | null,
 		ownerId: string,
@@ -55,8 +54,8 @@ class PreparationCancelled extends Error {
 	}
 }
 
-type ActivePreparation<Config, Target> = {
-	input: EditorRecordingPreparationInput<Config, Target>;
+type ActivePreparation<Target> = {
+	input: EditorRecordingPreparationInput<Target>;
 	cancelled: boolean;
 	targetBindingAttempted: boolean;
 	pickerOpenAttempted: boolean;
@@ -68,17 +67,17 @@ type ActivePreparation<Config, Target> = {
  * picker. Only one preparation may run at a time, and every awaited step is
  * checked against the original project identity before a later step commits.
  */
-export function createEditorRecordingFlow<Config, Target>(
-	operations: EditorRecordingFlowOperations<Config, Target>,
+export function createEditorRecordingFlow<Target>(
+	operations: EditorRecordingFlowOperations<Target>,
 ) {
-	let active: ActivePreparation<Config, Target> | undefined;
+	let active: ActivePreparation<Target> | undefined;
 
-	const isCurrent = (operation: ActivePreparation<Config, Target>) =>
+	const isCurrent = (operation: ActivePreparation<Target>) =>
 		active === operation &&
 		!operation.cancelled &&
 		(operation.input.isProjectCurrent?.(operation.input.projectPath) ?? true);
 
-	const ensureCurrent = (operation: ActivePreparation<Config, Target>) => {
+	const ensureCurrent = (operation: ActivePreparation<Target>) => {
 		if (!isCurrent(operation)) throw new PreparationCancelled();
 	};
 
@@ -93,7 +92,7 @@ export function createEditorRecordingFlow<Config, Target>(
 		}
 	};
 
-	const rollback = async (operation: ActivePreparation<Config, Target>) => {
+	const rollback = async (operation: ActivePreparation<Target>) => {
 		const errors: unknown[] = [];
 
 		// The UI may have changed the selected target before the first native
@@ -127,7 +126,7 @@ export function createEditorRecordingFlow<Config, Target>(
 	};
 
 	const run = async (
-		operation: ActivePreparation<Config, Target>,
+		operation: ActivePreparation<Target>,
 	): Promise<EditorRecordingFlowResult> => {
 		try {
 			if (operation.input.shouldStopPlayback) {
@@ -138,7 +137,7 @@ export function createEditorRecordingFlow<Config, Target>(
 			await operations.setRecordingMode("studio");
 			ensureCurrent(operation);
 
-			await operations.setProjectConfig(operation.input.projectConfig);
+			await operations.saveProjectNow();
 			ensureCurrent(operation);
 
 			operation.targetBindingAttempted = true;
@@ -194,11 +193,11 @@ export function createEditorRecordingFlow<Config, Target>(
 	};
 
 	const prepare = (
-		input: EditorRecordingPreparationInput<Config, Target>,
+		input: EditorRecordingPreparationInput<Target>,
 	): Promise<EditorRecordingFlowResult> => {
 		if (active) return Promise.resolve({ kind: "duplicate" });
 
-		const operation: ActivePreparation<Config, Target> = {
+		const operation: ActivePreparation<Target> = {
 			input,
 			cancelled: false,
 			targetBindingAttempted: false,

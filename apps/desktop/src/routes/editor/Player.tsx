@@ -23,12 +23,7 @@ import {
 import { CaptionOverlay } from "./CaptionOverlay";
 import { CaptionsRegenerateBadge } from "./CaptionsRegenerateBadge";
 import { createCaptionTrackSegments } from "./captions";
-import {
-	type EditorPreviewQuality,
-	FPS,
-	serializeProjectConfiguration,
-	useEditorContext,
-} from "./context";
+import { type EditorPreviewQuality, FPS, useEditorContext } from "./context";
 import { FrameButton } from "./FrameButton";
 import { MaskOverlay } from "./MaskOverlay";
 import { MotionOverlay } from "./MotionOverlay";
@@ -166,9 +161,7 @@ export function PlayerContent() {
 
 				if (projectDidChange) {
 					setProject(updatedProject);
-					await commands.setProjectConfig(
-						serializeProjectConfiguration(updatedProject),
-					);
+					// The editor autosave owns persistence, including caption migration.
 				}
 			}
 		}

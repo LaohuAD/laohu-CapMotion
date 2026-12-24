@@ -11,6 +11,7 @@ cap-motion-cli = { path = "../../crates/motion-cli" }
 cap-recording = { path = "../../crates/recording" }
 cap-editor = { path = "../../crates/editor" }
 cap-export = { path = "../../crates/export" }
+cap-enc-ffmpeg = { path = "../../crates/enc-ffmpeg" }
 cap-media-info = { path = "../../crates/media-info" }
 cap-timestamp = { path = "../../crates/timestamp" }
 relative-path = "1.9.3"
@@ -39,6 +40,7 @@ open = "5.3.6"
 rmcp = { version = "2.2.0", features = ["transport-io"] }
 rpassword = "7.5.4"
 sha2 = "0.10.9"
+tempfile = "3"
 toml_edit = "0.23.7"
 url = "2.5.7"
 tracing.workspace = true
@@ -62,9 +64,6 @@ windows = { workspace = true, features = [
 [target.'cfg(target_os = "macos")'.dependencies]
 cidre = { workspace = true }
 scap-screencapturekit = { path = "../../crates/scap-screencapturekit" }
-
-[dev-dependencies]
-tempfile = "3"
 
 [lints]
 workspace = true

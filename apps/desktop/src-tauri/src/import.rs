@@ -426,11 +426,11 @@ fn unique_segment_dir(
             format!("segment-{index}-import-{counter}")
         };
         let path = segments_root.join(&name);
-        if !path.exists() {
-            std::fs::create_dir_all(&path)?;
-            return Ok((path, format!("content/segments/{name}")));
+        match std::fs::create_dir(&path) {
+            Ok(()) => return Ok((path, format!("content/segments/{name}"))),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => counter += 1,
+            Err(e) => return Err(e),
         }
-        counter += 1;
     }
 }
 
@@ -1609,10 +1609,24 @@ pub async fn start_video_import(app: AppHandle, source_path: PathBuf) -> Result<
     Ok(return_path)
 }
 
+fn load_append_config(path: &Path, expected: u64) -> Result<ProjectConfiguration, String> {
+    let config = ProjectConfiguration::load(path)
+        .map_err(|e| format!("Failed to load target project config: {e}"))?;
+    if config.project_revision != expected {
+        return Err(cap_project::ProjectTransactionError::RevisionConflict {
+            expected,
+            actual: config.project_revision,
+        }
+        .to_string());
+    }
+    Ok(config)
+}
+
 async fn append_mp4_to_editor_project(
     app: AppHandle,
     target_project_path: PathBuf,
     source_path: PathBuf,
+    expected_revision: u64,
 ) -> Result<usize, String> {
     if !is_mp4_import_path(&source_path) {
         return Err("Select an MP4 video file to import".to_string());
@@ -1620,7 +1634,7 @@ async fn append_mp4_to_editor_project(
 
     let mut target_meta = RecordingMeta::load_for_project(&target_project_path)
         .map_err(|e| format!("Failed to load target project metadata: {e}"))?;
-    let mut config = ProjectConfiguration::load(&target_project_path).unwrap_or_default();
+    let mut config = load_append_config(&target_project_path, expected_revision)?;
     let existing_segments = {
         let inner = ensure_multiple_segments(&mut target_meta)?;
         inner.status = Some(StudioRecordingStatus::Complete);
@@ -1736,12 +1750,8 @@ async fn append_mp4_to_editor_project(
         std::slice::from_ref(&imported_segment),
     );
 
-    target_meta
-        .save_for_project()
-        .map_err(|e| format!("Failed to save project metadata: {e:?}"))?;
-    config
-        .write(&target_project_path)
-        .map_err(|e| format!("Failed to save project config: {e}"))?;
+    cap_project::commit_clip_append(&target_meta, config)
+        .map_err(|e| format!("Failed to append clip: {e}"))?;
 
     emit_progress(
         &app,
@@ -1758,15 +1768,21 @@ async fn append_cap_project_to_editor_project(
     app: AppHandle,
     target_project_path: PathBuf,
     source_project_path: PathBuf,
+    expected_revision: u64,
 ) -> Result<usize, String> {
     let source_meta = RecordingMeta::load_for_project(&source_project_path)
         .map_err(|e| format!("Failed to load source project metadata: {e}"))?;
 
-    let RecordingMetaInner::Studio(source_studio_meta) = &source_meta.inner else {
+    let RecordingMetaInner::Studio(_) = &source_meta.inner else {
         return match &source_meta.inner {
             RecordingMetaInner::Instant(InstantRecordingMeta::Complete { .. }) => {
-                append_mp4_to_editor_project(app, target_project_path, source_meta.output_path())
-                    .await
+                append_mp4_to_editor_project(
+                    app,
+                    target_project_path,
+                    source_meta.output_path(),
+                    expected_revision,
+                )
+                .await
             }
             RecordingMetaInner::Instant(InstantRecordingMeta::InProgress { .. }) => {
                 Err("Source Cap project is still recording".to_string())
@@ -1778,20 +1794,36 @@ async fn append_cap_project_to_editor_project(
         };
     };
 
+    // Copying a full recording can take seconds. Keep it off the async runtime.
+    tokio::task::spawn_blocking(move || {
+        append_studio_clips(target_project_path, source_meta, expected_revision)
+    })
+    .await
+    .map_err(|e| format!("Clip import task failed: {e}"))?
+}
+
+fn append_studio_clips(
+    target_project_path: PathBuf,
+    source_meta: RecordingMeta,
+    expected_revision: u64,
+) -> Result<usize, String> {
+    let source_studio_meta = source_meta
+        .studio_meta()
+        .ok_or("Expected a Studio recording")?;
     let source_segments = studio_segments_for_import(source_studio_meta);
     if source_segments.is_empty() {
         return Err("Source Cap project has no recording segments".to_string());
     }
 
     let source_timeline = source_timeline_segments_for_import(&source_meta, &source_segments)?;
-    let source_cursors = match source_studio_meta.as_ref() {
+    let source_cursors = match source_studio_meta {
         StudioRecordingMeta::MultipleSegments { inner } => Some(&inner.cursors),
         StudioRecordingMeta::SingleSegment { .. } => None,
     };
 
     let mut target_meta = RecordingMeta::load_for_project(&target_project_path)
         .map_err(|e| format!("Failed to load target project metadata: {e}"))?;
-    let mut config = ProjectConfiguration::load(&target_project_path).unwrap_or_default();
+    let mut config = load_append_config(&target_project_path, expected_revision)?;
     let existing_segments = {
         let inner = ensure_multiple_segments(&mut target_meta)?;
         inner.status = Some(StudioRecordingStatus::Complete);
@@ -1866,12 +1898,8 @@ async fn append_cap_project_to_editor_project(
 
     add_clip_configs(&mut config, base_index, &copied_segments);
 
-    target_meta
-        .save_for_project()
-        .map_err(|e| format!("Failed to save project metadata: {e:?}"))?;
-    config
-        .write(&target_project_path)
-        .map_err(|e| format!("Failed to save project config: {e}"))?;
+    cap_project::commit_clip_append(&target_meta, config)
+        .map_err(|e| format!("Failed to append clip: {e}"))?;
 
     Ok(copied_segments.len())
 }
@@ -1881,6 +1909,7 @@ async fn append_cap_project_to_editor_project(
 pub async fn add_existing_recording_to_editor(
     window: Window,
     source_path: PathBuf,
+    expected_revision: u64,
 ) -> Result<u32, String> {
     let target_project_path = editor_project_path_from_window(&window)?;
 
@@ -1890,10 +1919,17 @@ pub async fn add_existing_recording_to_editor(
 
     let app = window.app_handle().clone();
     let imported_count = if is_mp4_import_path(&source_path) {
-        append_mp4_to_editor_project(app, target_project_path, source_path).await?
+        append_mp4_to_editor_project(app, target_project_path, source_path, expected_revision)
+            .await?
     } else if is_cap_project_path(&source_path) {
         crate::wait_for_recording_ready(&app, &source_path).await?;
-        append_cap_project_to_editor_project(app, target_project_path, source_path).await?
+        append_cap_project_to_editor_project(
+            app,
+            target_project_path,
+            source_path,
+            expected_revision,
+        )
+        .await?
     } else {
         return Err("Select an MP4 file or a Cap project folder".to_string());
     };
@@ -2089,6 +2125,77 @@ pub async fn check_import_ready(project_path: PathBuf) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the ffmpeg executable with libx264"]
+    fn append_studio_clips_after_autosave_and_reopen() {
+        let work = tempfile::tempdir().unwrap();
+        let make_project = |name: &str| {
+            let path = work.path().join(name);
+            std::fs::create_dir_all(path.join("content")).unwrap();
+            assert!(
+                std::process::Command::new("ffmpeg")
+                    .args([
+                        "-loglevel",
+                        "error",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "testsrc2=size=128x72:rate=30:duration=1",
+                        "-c:v",
+                        "libx264"
+                    ])
+                    .arg(path.join("content/display.mp4"))
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            std::fs::write(
+                path.join("recording-meta.json"),
+                serde_json::json!({
+                    "pretty_name": name,
+                    "display": { "path": "content/display.mp4", "fps": 30 },
+                    "camera": null, "audio": null, "cursor": null
+                })
+                .to_string(),
+            )
+            .unwrap();
+            ProjectConfiguration::default().write(&path).unwrap();
+            path
+        };
+        let target = make_project("原工程.cap");
+        let source = make_project("新片段.cap");
+        let load_source = || RecordingMeta::load_for_project(&source).unwrap();
+        let mut edited = ProjectConfiguration::load(&target).unwrap();
+        edited.audio.mute = true;
+        let saved = cap_project::replace_project_configuration(&target, edited).unwrap();
+        assert_eq!(saved.project_revision, 1);
+        assert!(
+            append_studio_clips(target.clone(), load_source(), 0)
+                .unwrap_err()
+                .contains("expected 0, found 1")
+        );
+        for revision in 1..=2 {
+            assert_eq!(
+                append_studio_clips(target.clone(), load_source(), revision).unwrap(),
+                1
+            );
+            let reopened = ProjectConfiguration::load(&target).unwrap();
+            assert!(reopened.audio.mute);
+            assert_eq!(reopened.project_revision, revision + 1);
+            let segments = reopened.timeline.unwrap().segments;
+            assert_eq!(segments.len(), revision as usize + 1);
+            assert_eq!(segments.last().unwrap().recording_clip, revision as u32);
+            let meta = RecordingMeta::load_for_project(&target).unwrap();
+            let clips = studio_segments_for_import(meta.studio_meta().unwrap());
+            assert_eq!(clips.len(), segments.len());
+            assert!(
+                clips
+                    .iter()
+                    .all(|clip| meta.path(&clip.display.path).is_file())
+            );
+        }
+    }
 
     #[test]
     fn imported_video_frames_share_reference_counted_pixel_storage() {

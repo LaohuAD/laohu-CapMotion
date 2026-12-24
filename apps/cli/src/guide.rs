@@ -11,6 +11,7 @@ const GUIDE_SCHEMA_VERSION: u32 = 5;
 #[serde(rename_all = "camelCase")]
 struct Guide {
     schema_version: u32,
+    manual_update_only: bool,
     binary: &'static str,
     version: &'static str,
     description: &'static str,
@@ -95,6 +96,7 @@ const fn cmd(
 fn build() -> Guide {
     Guide {
         schema_version: GUIDE_SCHEMA_VERSION,
+        manual_update_only: cfg!(cap_laohu_local_build),
         binary: env!("CARGO_PKG_NAME"),
         version: env!("CARGO_PKG_VERSION"),
         description: "Cap screen recording, driven from the command line. Add --json to any command \
@@ -161,6 +163,42 @@ fn build() -> Guide {
         ],
         commands: vec![
             cmd(
+                "capture ingest",
+                "Pipe an external MP4 into stdin. EOF seals --output NEW.mp4 without host input or desktop capture.",
+                OutputMode::SingleJson,
+                &[],
+            ),
+            cmd(
+                "capture render",
+                "Render capmotion.capture/1 (--manifest FILE --output NEW.mp4). Video or timed PNG/JPEG frames; normalized targets, source milliseconds. No host input. Frame sequences require FFMPEG_BIN or ffmpeg.",
+                OutputMode::SingleJson,
+                &[],
+            ),
+            cmd(
+                "capture start",
+                "Create a private frame session with --session NEW_DIR --frame FIRST.png. External pixels only.",
+                OutputMode::SingleJson,
+                &[],
+            ),
+            cmd(
+                "capture frame",
+                "Append --frame IMAGE.png to --session DIR, optionally --at-ms N.",
+                OutputMode::SingleJson,
+                &[],
+            ),
+            cmd(
+                "capture mark",
+                "Append a visual marker via --session DIR --event JSON. Never sends input.",
+                OutputMode::SingleJson,
+                &[],
+            ),
+            cmd(
+                "capture stop",
+                "Seal --session DIR [--at-ms N] and return manifest for capture render.",
+                OutputMode::SingleJson,
+                &[],
+            ),
+            cmd(
                 "doctor",
                 "Environment + capture-readiness diagnostics. Exits 0 even when checks fail; branch on `ok`/`captureReady`.",
                 OutputMode::SingleJson,
@@ -223,7 +261,11 @@ fn build() -> Guide {
             ),
             cmd(
                 "update",
-                "Download and install the latest Cap Desktop bundle, then repair the `cap` shim.",
+                if cfg!(cap_laohu_local_build) {
+                    "Report the CapMotion manual download URL. No installation is performed."
+                } else {
+                    "Download and install the latest Cap Desktop bundle, then repair the `cap` shim."
+                },
                 OutputMode::SingleJson,
                 &[],
             ),

@@ -10,6 +10,7 @@ mkdir -p "$TMPDIR"
 # fat LTO: it can exceed this machine's RAM without changing video quality.
 export CARGO_PROFILE_RELEASE_DEBUG="${CARGO_PROFILE_RELEASE_DEBUG:-0}"
 source_app="$repo_root/target/release/bundle/macos/CapMotion.app"
+cached_app="$repo_root/target/release/bundle/macos/CapMotion.noindex"
 destination_app="${CAP_LOCAL_APP_DEST:-/Applications/CapMotion.app}"
 if [[ -L "$destination_app" ]]; then
 	destination_app="$(node -e 'process.stdout.write(require("node:fs").realpathSync(process.argv[1]))' "$destination_app")"
@@ -81,17 +82,21 @@ else
 		--config src-tauri/tauri.local.conf.json
 fi
 
-if [[ ! -d "$source_app" ]]; then
+if [[ ! -d "$source_app" && ( "${CAP_LOCAL_REUSE_BUILD:-0}" != "1" || ! -d "$cached_app" ) ]]; then
 	echo "error: built app not found: $source_app" >&2
 	exit 1
 fi
 
-stage_dir="$(mktemp -d "${TMPDIR:-/tmp}/cap-local-install.XXXXXX")"
+mkdir -p "$TMPDIR/staging.noindex"
+stage_dir="$(mktemp -d "$TMPDIR/staging.noindex/cap-local-install.XXXXXX")"
 staged_app="$stage_dir/CapMotion.app"
 previous_app="$stage_dir/previous.app"
 installed=0
 
 cleanup() {
+	if [[ -d "$stage_dir/old-cache" && ! -e "$cached_app" ]]; then
+		mv "$stage_dir/old-cache" "$cached_app"
+	fi
 	if [[ "$installed" -eq 0 && -d "$previous_app" && ! -e "$destination_app" ]]; then
 		mv "$previous_app" "$destination_app"
 	fi
@@ -99,7 +104,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
-/usr/bin/ditto "$source_app" "$staged_app"
+# Tauri leaves a runnable, unsigned intermediate in the workspace. Keep
+# it reusable without registering it as another installed application.
+if [[ -d "$source_app" ]]; then
+	[[ -d "$source_app/Contents" ]] || { echo "error: missing application contents" >&2; exit 1; }
+	if [[ -e "$cached_app" ]]; then
+		mv "$cached_app" "$stage_dir/old-cache"
+	fi
+	# A renamed .app can retain Spotlight's application metadata by inode.
+	# Give the cache a fresh directory and move only the bundle contents.
+	mkdir "$cached_app"
+	if ! mv "$source_app/Contents" "$cached_app/Contents"; then
+		rmdir "$cached_app"
+		exit 1
+	fi
+	mv "$source_app" "$stage_dir/bundle-shell"
+fi
+/usr/bin/ditto "$cached_app" "$staged_app"
 /usr/bin/strip -x \
 	"$staged_app/Contents/MacOS/CapMotion" \
 	"$staged_app/Contents/MacOS/cap-cli" \

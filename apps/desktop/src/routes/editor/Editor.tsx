@@ -58,6 +58,7 @@ import { Header } from "./Header";
 import { ImportProgress } from "./ImportProgress";
 import { PlayerContent } from "./Player";
 import { mergePresetIntoProject } from "./preset-config";
+import { projectSaveError } from "./project-save";
 import { Timeline } from "./Timeline";
 import { Dialog, DialogContent, EditorButton, Input, Subfield } from "./ui";
 
@@ -313,6 +314,7 @@ function Inner() {
 		exportState,
 		externalProjectUpdate,
 		applyExternalProjectConfig,
+		saveProjectNow,
 	} = useEditorContext();
 
 	createTauriEventListener(events.editorRecordingAdded, (payload) => {
@@ -329,13 +331,13 @@ function Inner() {
 				await commands.stopPlayback();
 				setEditorState("playing", false);
 			}
-			await commands.setProjectConfig(serializeProjectConfiguration(project));
-			await commands.addExistingRecordingToEditor(recordingPath);
+			const revision = await saveProjectNow();
+			await commands.addExistingRecordingToEditor(recordingPath, revision);
 			await commands.deleteRecordingDirectory(recordingPath).catch(() => {});
 			toast.success(text("Clip added"), { id: toastId });
 			window.location.reload();
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
+			const message = projectSaveError(error, text);
 			toast.error(`${text("Failed to add clip")}: ${message}`, { id: toastId });
 		}
 	};

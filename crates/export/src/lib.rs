@@ -226,6 +226,21 @@ pub struct ExporterBase {
 }
 
 impl ExporterBase {
+    /// Authored cursor shapes are intentional, even for short hovers. Inject
+    /// these in memory after loading so recorded-device de-bouncing is skipped.
+    pub fn set_segment_cursor(
+        &mut self,
+        index: usize,
+        events: cap_project::CursorEvents,
+    ) -> Result<(), ExportError> {
+        let segment = self
+            .segments
+            .get_mut(index)
+            .ok_or_else(|| ExportError::Other("Missing cursor segment".into()))?;
+        segment.cursor = Arc::new(events);
+        Ok(())
+    }
+
     pub fn total_frames(&self, fps: u32) -> u32 {
         let duration = cap_rendering::get_duration(
             &self.recordings,

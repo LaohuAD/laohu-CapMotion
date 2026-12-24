@@ -88,6 +88,7 @@ import {
 	staleLinkedArtifact,
 } from "./motion";
 import { decideExternalProjectUpdate } from "./project-hot-reload";
+import { createProjectSave, projectSaveError } from "./project-save";
 import type { SnapGuide } from "./snapping";
 import {
 	deleteSourceAudioSpans,
@@ -1589,56 +1590,37 @@ export const [EditorContextProvider, useEditorContext] = createContextProvider(
 		};
 
 		let projectSaveTimeout: number | undefined;
-		let saveInFlight = false;
-		let shouldResave = false;
-		let hasPendingProjectSave = false;
 		let suppressNextProjectSave = false;
-		let persistedProjectRevision = project.projectRevision;
 		const [externalProjectUpdate, setExternalProjectUpdate] =
 			createSignal<ProjectConfiguration | null>(null);
 
-		const flushProjectConfig = async () => {
-			if (!hasPendingProjectSave && !saveInFlight) return;
-			if (saveInFlight) {
-				if (hasPendingProjectSave) {
-					shouldResave = true;
-				}
-				return;
-			}
-			saveInFlight = true;
-			shouldResave = false;
-			hasPendingProjectSave = false;
-			try {
+		const saves = createProjectSave(
+			project.projectRevision,
+			async (revision) => {
 				const config = serializeProjectConfiguration(project);
-				(
-					config as ProjectConfiguration & Partial<MotionProjectFields>
-				).projectRevision = persistedProjectRevision;
-				persistedProjectRevision = (await commands.setProjectConfig(
-					config,
-				)) as unknown as number;
+				config.projectRevision = revision;
+				const saved = await commands.setProjectConfig(config);
 				setExternalProjectUpdate((incoming) =>
-					incoming && incoming.projectRevision > persistedProjectRevision
-						? incoming
-						: null,
+					incoming && incoming.projectRevision > saved ? incoming : null,
 				);
-			} catch (error) {
-				console.error("Failed to persist project config", error);
-				if (String(error).includes("revision conflict")) {
-					toast.error(
-						"This project changed outside Cap. Reload it before saving again.",
-					);
-				}
-			} finally {
-				saveInFlight = false;
-				if (shouldResave) {
-					shouldResave = false;
-					void flushProjectConfig();
-				}
-			}
+				return saved;
+			},
+		);
+
+		const saveProjectNow = () => {
+			clearTimeout(projectSaveTimeout);
+			projectSaveTimeout = undefined;
+			return saves.flush(true);
 		};
 
+		const flushProjectConfig = () =>
+			saves.flush().catch((error) => {
+				console.error("Failed to persist project config", error);
+				toast.error(projectSaveError(error, text));
+			});
+
 		const scheduleProjectConfigSave = () => {
-			hasPendingProjectSave = true;
+			saves.markChanged();
 			if (projectSaveTimeout) {
 				clearTimeout(projectSaveTimeout);
 			}
@@ -1937,7 +1919,7 @@ export const [EditorContextProvider, useEditorContext] = createContextProvider(
 			incoming = externalProjectUpdate(),
 		) => {
 			if (!incoming) return false;
-			if (saveInFlight) {
+			if (saves.saving) {
 				toast.error(
 					text("Cap is still saving. Try loading the external update again."),
 				);
@@ -1948,10 +1930,8 @@ export const [EditorContextProvider, useEditorContext] = createContextProvider(
 				clearTimeout(projectSaveTimeout);
 				projectSaveTimeout = undefined;
 			}
-			hasPendingProjectSave = false;
-			shouldResave = false;
 			suppressNextProjectSave = true;
-			persistedProjectRevision = incoming.projectRevision;
+			saves.acceptExternal(incoming.projectRevision);
 			setProject(reconcile(normalizeProject(incoming)));
 			await commands.updateProjectConfigInMemory(
 				incoming,
@@ -1985,14 +1965,14 @@ export const [EditorContextProvider, useEditorContext] = createContextProvider(
 						.then(async (incoming) => {
 							if (disposed || generation !== eventGeneration) return;
 							const decision = decideExternalProjectUpdate({
-								persistedRevision: persistedProjectRevision,
+								persistedRevision: saves.revision,
 								incomingRevision: incoming.projectRevision,
-								hasPendingSave: hasPendingProjectSave,
-								saveInFlight,
+								hasPendingSave: saves.pending,
+								saveInFlight: saves.saving,
 							});
 							if (decision === "ignore") {
 								setExternalProjectUpdate((pending) =>
-									pending && pending.projectRevision > persistedProjectRevision
+									pending && pending.projectRevision > saves.revision
 										? pending
 										: null,
 								);
@@ -2230,6 +2210,7 @@ export const [EditorContextProvider, useEditorContext] = createContextProvider(
 			project,
 			setProject,
 			projectActions,
+			saveProjectNow,
 			externalProjectUpdate,
 			applyExternalProjectConfig,
 			camera3DScenePreview,

@@ -447,7 +447,7 @@ impl Muxer for AVFoundationMp4Muxer {
                                             if encoder_busy_count <= 5 || encoder_busy_count.is_multiple_of(100) {
                                                 debug!(
                                                     encoder_busy_count,
-                                                    "MP4 encoder busy, frame queued after max retries"
+                                                    "MP4 encoder busy, frame dropped after max retries"
                                                 );
                                             }
                                             break;
@@ -667,13 +667,13 @@ impl Muxer for AVFoundationMp4Muxer {
 
     fn stop(&mut self) {
         if let Some(state) = &self.state {
-            if let Err(e) = state.video_tx.send(None) {
-                trace!("MP4 encoder video channel already closed during stop: {e}");
+            if let Err(e) = state.video_tx.try_send(None) {
+                trace!("MP4 encoder video stop signal deferred or channel closed: {e}");
             }
             if let Some(audio_tx) = &state.audio_tx
-                && let Err(e) = audio_tx.send(None)
+                && let Err(e) = audio_tx.try_send(None)
             {
-                trace!("MP4 encoder audio channel already closed during stop: {e}");
+                trace!("MP4 encoder audio stop signal deferred or channel closed: {e}");
             }
         }
     }
@@ -687,14 +687,10 @@ impl Muxer for AVFoundationMp4Muxer {
         let mut finish_error: Option<anyhow::Error> = None;
 
         if let Some(mut state) = self.state.take() {
-            if let Err(e) = state.video_tx.send(None) {
-                trace!("MP4 encoder video channel already closed during finish: {e}");
-            }
-            if let Some(audio_tx) = &state.audio_tx
-                && let Err(e) = audio_tx.send(None)
-            {
-                trace!("MP4 encoder audio channel already closed during finish: {e}");
-            }
+            // Disconnect even a full queue before starting the bounded join.
+            // Receivers still drain all buffered frames before seeing EOF.
+            drop(state.video_tx);
+            drop(state.audio_tx);
 
             let mut video_thread_timed_out = false;
             let mut audio_thread_timed_out = false;
@@ -765,7 +761,7 @@ impl Muxer for AVFoundationMp4Muxer {
                 );
             }
 
-            match state.encoder.lock() {
+            match state.encoder.try_lock() {
                 Ok(mut encoder) => {
                     if let Err(e) = encoder.finish(Some(timestamp)) {
                         if video_thread_timed_out && video_frames > 0 {
@@ -783,8 +779,8 @@ impl Muxer for AVFoundationMp4Muxer {
                         }
                     }
                 }
-                Err(_) => {
-                    let err = anyhow!("MP4 encoder mutex poisoned during finish");
+                Err(e) => {
+                    let err = anyhow!("MP4 encoder unavailable during finish: {e}");
                     error!("{err:#}");
                     if finish_error.is_none() {
                         finish_error = Some(err);
@@ -822,13 +818,21 @@ impl VideoMuxer for AVFoundationMp4Muxer {
         let is_paused = self.pause_flag.load(std::sync::atomic::Ordering::Relaxed);
 
         if let Some(state) = &self.state {
-            if is_paused && !self.was_paused {
-                let _ = state.video_tx.try_send(Some(VideoFrameMessage::Pause));
-                self.was_paused = true;
-                return Ok(());
-            } else if !is_paused && self.was_paused {
-                let _ = state.video_tx.try_send(Some(VideoFrameMessage::Resume));
-                self.was_paused = false;
+            if is_paused != self.was_paused {
+                let command = if is_paused {
+                    VideoFrameMessage::Pause
+                } else {
+                    VideoFrameMessage::Resume
+                };
+                // A full queue must retry on the next frame. Otherwise a lost
+                // Resume leaves the writer silently paused for the whole take.
+                if state.video_tx.try_send(Some(command)).is_err() {
+                    if !is_paused {
+                        self.frame_drops.record_drop();
+                    }
+                    return Ok(());
+                }
+                self.was_paused = is_paused;
             }
 
             if is_paused {
@@ -1015,6 +1019,11 @@ impl Muxer for AVFoundationCameraMuxer {
                 let mut encoder_busy_count = 0u64;
                 let mut disk_monitor = DiskSpaceMonitor::new();
 
+                let expected = (video_config.width as usize, video_config.height as usize);
+                let mut scaler = None;
+                let mut writer_format = None;
+                let mut conversion_drops = FrameDropTracker::new(None, "camera:resolution-change");
+
                 while let Ok(Some(msg)) = video_rx.recv() {
                     if fatal_error_message(&video_fatal_error).is_some() {
                         break;
@@ -1038,6 +1047,41 @@ impl Muxer for AVFoundationCameraMuxer {
 
                     match msg {
                         CameraFrameMessage::Frame(sample_buf, timestamp) => {
+                            // Virtual cameras can renegotiate after capture has started.
+                            // Keep the writer geometry fixed, and convert only on this
+                            // worker, outside the audio/video encoder lock and retry loop.
+                            let Some(image) = sample_buf.image_buf() else {
+                                conversion_drops.record_drop();
+                                continue;
+                            };
+                            let dimensions = (image.width(), image.height());
+                            let format = *writer_format.get_or_insert_with(|| {
+                                if dimensions == expected {
+                                    image.pixel_format()
+                                } else {
+                                    cidre::cv::PixelFormat::_420V
+                                }
+                            });
+                            let sample_buf = if dimensions == expected && image.pixel_format() == format {
+                                sample_buf
+                            } else {
+                                if scaler.is_none() {
+                                    scaler = screen_capture::FrameScaler::with_format(expected.0, expected.1, format);
+                                    if scaler.is_some() {
+                                        info!(?dimensions, ?expected, "Converting changed camera input to the original recording format");
+                                    }
+                                }
+                                let Some(converted) = scaler.as_ref().and_then(|s| s.scale_frame(&sample_buf)) else {
+                                    if conversion_drops.total_drops == 0 {
+                                        warn!("Failed to scale camera frame after a resolution change");
+                                    }
+                                    conversion_drops.health_tx = video_health_tx.get();
+                                    conversion_drops.record_drop();
+                                    continue;
+                                };
+                                converted
+                            };
+                            conversion_drops.record_frame();
                             let mut retry_count = 0;
                             const MAX_RETRIES: u32 = 100;
 
@@ -1064,7 +1108,7 @@ impl Muxer for AVFoundationCameraMuxer {
                                             if encoder_busy_count <= 5 || encoder_busy_count.is_multiple_of(100) {
                                                 debug!(
                                                     encoder_busy_count,
-                                                    "Camera MP4 encoder busy, frame queued after max retries"
+                                                    "Camera MP4 encoder busy, frame dropped after max retries"
                                                 );
                                             }
                                             break;
@@ -1269,13 +1313,13 @@ impl Muxer for AVFoundationCameraMuxer {
 
     fn stop(&mut self) {
         if let Some(state) = &self.state {
-            if let Err(e) = state.video_tx.send(None) {
-                trace!("Camera MP4 encoder channel already closed during stop: {e}");
+            if let Err(e) = state.video_tx.try_send(None) {
+                trace!("Camera MP4 encoder stop signal deferred or channel closed: {e}");
             }
             if let Some(audio_tx) = &state.audio_tx
-                && let Err(e) = audio_tx.send(None)
+                && let Err(e) = audio_tx.try_send(None)
             {
-                trace!("Camera MP4 audio encoder channel already closed during stop: {e}");
+                trace!("Camera MP4 audio encoder stop signal deferred or channel closed: {e}");
             }
         }
     }
@@ -1289,14 +1333,10 @@ impl Muxer for AVFoundationCameraMuxer {
         let mut finish_error: Option<anyhow::Error> = None;
 
         if let Some(mut state) = self.state.take() {
-            if let Err(e) = state.video_tx.send(None) {
-                trace!("Camera MP4 encoder channel already closed during finish: {e}");
-            }
-            if let Some(audio_tx) = &state.audio_tx
-                && let Err(e) = audio_tx.send(None)
-            {
-                trace!("Camera MP4 audio encoder channel already closed during finish: {e}");
-            }
+            // Disconnect even a full queue before starting the bounded join.
+            // Receivers still drain all buffered frames before seeing EOF.
+            drop(state.video_tx);
+            drop(state.audio_tx);
 
             let mut can_finish_encoder = true;
 
@@ -1364,7 +1404,7 @@ impl Muxer for AVFoundationCameraMuxer {
             }
 
             if can_finish_encoder {
-                match state.encoder.lock() {
+                match state.encoder.try_lock() {
                     Ok(mut encoder) => {
                         if let Err(e) = encoder.finish(Some(timestamp)) {
                             let err = anyhow!("Failed to finish camera MP4 encoder: {e}");
@@ -1374,8 +1414,8 @@ impl Muxer for AVFoundationCameraMuxer {
                             }
                         }
                     }
-                    Err(_) => {
-                        let err = anyhow!("Camera MP4 encoder mutex poisoned during finish");
+                    Err(e) => {
+                        let err = anyhow!("Camera MP4 encoder unavailable during finish: {e}");
                         error!("{err:#}");
                         if finish_error.is_none() {
                             finish_error = Some(err);
@@ -1414,13 +1454,21 @@ impl VideoMuxer for AVFoundationCameraMuxer {
         let is_paused = self.pause_flag.load(std::sync::atomic::Ordering::Relaxed);
 
         if let Some(state) = &self.state {
-            if is_paused && !self.was_paused {
-                let _ = state.video_tx.try_send(Some(CameraFrameMessage::Pause));
-                self.was_paused = true;
-                return Ok(());
-            } else if !is_paused && self.was_paused {
-                let _ = state.video_tx.try_send(Some(CameraFrameMessage::Resume));
-                self.was_paused = false;
+            if is_paused != self.was_paused {
+                let command = if is_paused {
+                    CameraFrameMessage::Pause
+                } else {
+                    CameraFrameMessage::Resume
+                };
+                // A full queue must retry on the next frame. Otherwise a lost
+                // Resume leaves the writer silently paused for the whole take.
+                if state.video_tx.try_send(Some(command)).is_err() {
+                    if !is_paused {
+                        self.frame_drops.record_drop();
+                    }
+                    return Ok(());
+                }
+                self.was_paused = is_paused;
             }
 
             if is_paused {
@@ -1494,6 +1542,127 @@ impl AudioMuxer for AVFoundationCameraMuxer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn full_camera_queue_retries_resume_and_never_blocks_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let info = VideoInfo::from_raw_ffmpeg(ffmpeg::format::Pixel::UYVY422, 1920, 1080, 30);
+        let mut muxer = AVFoundationCameraMuxer::setup(
+            Default::default(),
+            dir.path().join("full.mp4"),
+            Some(info),
+            None,
+            Arc::new(AtomicBool::new(false)),
+            &mut TaskPool::default(),
+        )
+        .await
+        .unwrap();
+        let (tx, rx) = sync_channel(1);
+        tx.send(Some(CameraFrameMessage::Pause)).unwrap();
+        muxer.state.as_mut().unwrap().video_tx = tx;
+        muxer.was_paused = true;
+        let frame = NativeCameraFrame {
+            sample_buf: camera_sample(1280, 720, cidre::cv::PixelFormat::_32_BGRA, 0),
+            timestamp: Timestamp::Instant(std::time::Instant::now()),
+        };
+        muxer
+            .send_video_frame(frame.clone(), Duration::ZERO)
+            .unwrap();
+        assert!(
+            muxer.was_paused,
+            "a full queue must not lose the resume command"
+        );
+        assert!(matches!(rx.try_recv(), Ok(Some(CameraFrameMessage::Pause))));
+        muxer
+            .send_video_frame(frame, Duration::from_millis(33))
+            .unwrap();
+        assert!(!muxer.was_paused);
+        // Resume now fills the queue. Stop must still be able to return.
+        let (done, stopped) = sync_channel(1);
+        let worker = std::thread::spawn(move || {
+            muxer.stop();
+            let _ = muxer.finish(Duration::ZERO);
+            done.send(()).unwrap();
+        });
+        let result = stopped.recv_timeout(Duration::from_secs(2));
+        drop(rx);
+        worker.join().unwrap();
+        result.expect("stop and finish must not wait for queue space");
+    }
+
+    #[tokio::test]
+    async fn camera_keeps_frames_when_resolution_changes() {
+        check_camera_frames(5..25).await;
+    }
+
+    #[tokio::test]
+    async fn camera_writes_when_every_frame_is_smaller_than_announced() {
+        check_camera_frames(0..30).await;
+    }
+
+    fn camera_sample(
+        width: usize,
+        height: usize,
+        format: cidre::cv::PixelFormat,
+        index: i64,
+    ) -> arc::R<cidre::cm::SampleBuf> {
+        use cidre::{cm, cv};
+        let buf = cv::PixelBuf::new(width, height, format, None).unwrap();
+        let desc = cm::VideoFormatDesc::with_image_buf(&buf).unwrap();
+        let timing = cm::SampleTimingInfo {
+            duration: cm::Time::new(1, 30),
+            pts: cm::Time::new(index, 30),
+            dts: cm::Time::invalid(),
+        };
+        cm::SampleBuf::with_image_buf(&buf, true, None, std::ptr::null(), &desc, &timing).unwrap()
+    }
+
+    async fn check_camera_frames(smaller: std::ops::Range<i64>) {
+        use cidre::cv;
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("camera.mp4");
+        let info = VideoInfo::from_raw_ffmpeg(ffmpeg::format::Pixel::UYVY422, 1920, 1080, 30);
+        let mut muxer = AVFoundationCameraMuxer::setup(
+            Default::default(),
+            output.clone(),
+            Some(info),
+            None,
+            Arc::new(AtomicBool::new(false)),
+            &mut TaskPool::default(),
+        )
+        .await
+        .unwrap();
+
+        for i in 0..30 {
+            std::thread::sleep(Duration::from_millis(33));
+            let (width, height) = if smaller.contains(&i) {
+                (1280, 720)
+            } else {
+                (1920, 1080)
+            };
+            let format = if width == 1280 {
+                cv::PixelFormat::_32_BGRA
+            } else {
+                cv::PixelFormat::_2VUY
+            };
+            let sample_buf = camera_sample(width, height, format, i);
+            muxer
+                .send_video_frame(
+                    NativeCameraFrame {
+                        sample_buf,
+                        timestamp: Timestamp::Instant(std::time::Instant::now()),
+                    },
+                    Duration::from_secs_f64(i as f64 / 30.0),
+                )
+                .unwrap();
+        }
+        muxer.stop();
+        muxer.finish(Duration::from_secs(1)).unwrap().unwrap();
+        let mut input = ffmpeg::format::input(&output).unwrap();
+        let packets: Vec<_> = input.packets().map(|(_, p)| p.pts().unwrap()).collect();
+        assert_eq!(packets.len(), 30);
+        assert!(packets.windows(2).all(|pair| pair[0] < pair[1]));
+    }
 
     mod mp4_muxer_buffer_size {
         use super::*;

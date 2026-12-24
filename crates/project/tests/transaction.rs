@@ -162,3 +162,56 @@ fn editor_replacement_uses_the_same_revision_transaction() {
     assert!(persisted.audio.mute);
     assert_eq!(persisted.project_revision, 1);
 }
+
+#[test]
+fn clip_append_commits_metadata_and_config_only_at_the_saved_revision() {
+    use cap_project::{
+        InstantRecordingMeta, RecordingMeta, RecordingMetaInner, commit_clip_append,
+    };
+    let directory = create_project();
+    let path = directory.path();
+    let mut meta = RecordingMeta {
+        platform: None,
+        project_path: path.to_owned(),
+        pretty_name: "before".into(),
+        sharing: None,
+        inner: RecordingMetaInner::Instant(InstantRecordingMeta::InProgress { recording: true }),
+        upload: None,
+    };
+    meta.save_for_project().unwrap();
+    let stale = ProjectConfiguration::load(path).unwrap();
+    let mut current = replace_project_configuration(path, stale.clone()).unwrap();
+    meta.pretty_name = "after".into();
+    assert!(matches!(
+        commit_clip_append(&meta, stale),
+        Err(ProjectTransactionError::RevisionConflict {
+            expected: 0,
+            actual: 1
+        })
+    ));
+    assert_eq!(
+        RecordingMeta::load_for_project(path).unwrap().pretty_name,
+        "before"
+    );
+    let mut invalid = current.clone();
+    invalid.motion.definitions = vec![definition("duplicate"), definition("duplicate")];
+    let before = std::fs::read(path.join("recording-meta.json")).unwrap();
+    assert!(commit_clip_append(&meta, invalid).is_err());
+    assert_eq!(
+        std::fs::read(path.join("recording-meta.json")).unwrap(),
+        before
+    );
+    assert_eq!(
+        ProjectConfiguration::load(path).unwrap().project_revision,
+        1
+    );
+    current.audio.mute = true;
+    commit_clip_append(&meta, current).unwrap();
+    let saved = ProjectConfiguration::load(path).unwrap();
+    assert_eq!(saved.project_revision, 2);
+    assert!(saved.audio.mute);
+    assert_eq!(
+        RecordingMeta::load_for_project(path).unwrap().pretty_name,
+        "after"
+    );
+}

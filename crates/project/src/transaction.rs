@@ -2,7 +2,7 @@ use std::{fmt, fs::OpenOptions, io, path::Path};
 
 use fs2::FileExt;
 
-use crate::ProjectConfiguration;
+use crate::{ProjectConfiguration, RecordingMeta};
 
 #[derive(Debug)]
 pub enum ProjectTransactionError {
@@ -49,7 +49,32 @@ pub fn mutate_project<F>(
 where
     F: FnOnce(&mut ProjectConfiguration) -> Result<(), String>,
 {
-    let project_path = project_path.as_ref();
+    commit_project(project_path.as_ref(), expected_revision, mutation, None)
+}
+
+/// Clip imports prepare media outside the lock. Commit both indexes only if the
+/// editor's acknowledged revision still matches after copying or transcoding.
+pub fn commit_clip_append(
+    meta: &RecordingMeta,
+    replacement: ProjectConfiguration,
+) -> Result<ProjectConfiguration, ProjectTransactionError> {
+    commit_project(
+        &meta.project_path,
+        replacement.project_revision,
+        move |project| {
+            *project = replacement;
+            Ok(())
+        },
+        Some(meta),
+    )
+}
+
+fn commit_project(
+    project_path: &Path,
+    expected_revision: u64,
+    mutation: impl FnOnce(&mut ProjectConfiguration) -> Result<(), String>,
+    meta: Option<&RecordingMeta>,
+) -> Result<ProjectConfiguration, ProjectTransactionError> {
     let lock_path = project_path.join(".project-config.lock");
     let lock_file = OpenOptions::new()
         .create(true)
@@ -73,7 +98,29 @@ where
             .project_revision
             .checked_add(1)
             .ok_or(ProjectTransactionError::RevisionOverflow)?;
-        project.write(project_path)?;
+        if let Some(meta) = meta {
+            // Stage both copies before replacing metadata. Keep the lock through
+            // rollback so a failed timeline write cannot undo a later import.
+            let path = project_path.join("recording-meta.json");
+            let backup = tempfile::NamedTempFile::new_in(project_path)?;
+            std::fs::copy(&path, backup.path())?;
+            let staged = tempfile::NamedTempFile::new_in(project_path)?;
+            serde_json::to_writer_pretty(staged.as_file(), meta).map_err(io::Error::other)?;
+            staged.persist(&path).map_err(|e| e.error)?;
+            if let Err(error) = project.write(project_path) {
+                if let Err(restore) = backup.persist(&path) {
+                    let reason = restore.error;
+                    let saved = restore.file.keep().map_err(|e| e.error)?.1;
+                    return Err(ProjectTransactionError::Mutation(format!(
+                        "{error}. Failed to restore recording metadata: {reason}. Original saved at {}",
+                        saved.display()
+                    )));
+                }
+                return Err(error.into());
+            }
+        } else {
+            project.write(project_path)?;
+        }
         Ok(project)
     })();
 

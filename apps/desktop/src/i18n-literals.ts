@@ -605,6 +605,8 @@ const zhCN: Record<string, string> = {
 		"当前编辑器存在未保存修改，Cap 已暂停自动加载",
 	"Loading revision": "加载版本",
 	"will replace those unsaved changes.": "将替换这些未保存修改",
+	"The project changed elsewhere. Check your unsaved edits before loading the external update.":
+		"工程已在其他地方修改。请先检查未保存的编辑，再加载外部更新。",
 	"Load external update": "加载外部更新",
 	"Cap is still saving. Try loading the external update again.":
 		"Cap 仍在保存，请稍后再次加载外部更新",

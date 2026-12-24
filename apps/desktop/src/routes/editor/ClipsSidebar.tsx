@@ -59,13 +59,10 @@ import {
 	rippleTimelineTrack,
 	transitionsAfterClipMove,
 } from "./clip-transitions";
-import {
-	type EditorTimelineSegment,
-	serializeProjectConfiguration,
-	useEditorContext,
-} from "./context";
+import { type EditorTimelineSegment, useEditorContext } from "./context";
 import { createEditorRecordingFlow } from "./editor-recording-flow";
 import { getExistingRecordingPickerOptions } from "./existing-recording-picker";
+import { projectSaveError } from "./project-save";
 import { Input } from "./ui";
 
 const findCamera = (cameras: CameraInfo[], id?: DeviceOrModelID | null) => {
@@ -265,11 +262,12 @@ export function ClipsSidebar(props: { open: boolean; class?: string }) {
 }
 
 function ClipsSidebarInner(props: { open: boolean; class?: string }) {
-	const { text } = useI18n();
+	const { t, text } = useI18n();
 	const {
 		project,
 		setProject,
 		projectActions,
+		saveProjectNow,
 		editorInstance,
 		editorState,
 		setEditorState,
@@ -362,17 +360,14 @@ function ClipsSidebarInner(props: { open: boolean; class?: string }) {
 		await getCurrentWindow().hide();
 	};
 
-	const recordingFlow = createEditorRecordingFlow<
-		ReturnType<typeof serializeProjectConfiguration>,
-		ScreenCaptureTarget
-	>({
+	const recordingFlow = createEditorRecordingFlow<ScreenCaptureTarget>({
 		stopPlayback: async () => {
 			await commands.stopPlayback();
 			setEditorState("playing", false);
 		},
 		setRecordingMode: (mode) =>
 			commands.setRecordingMode(mode as RecordingMode),
-		setProjectConfig: (config) => commands.setProjectConfig(config),
+		saveProjectNow,
 		setEditorRecordingTarget: (projectPath, ownerId, requestId) =>
 			commands.setEditorRecordingTarget(projectPath, ownerId, requestId),
 		clearEditorRecordingTarget: (projectPath, ownerId, requestId) =>
@@ -528,7 +523,6 @@ function ClipsSidebarInner(props: { open: boolean; class?: string }) {
 			projectPath: editorInstance.path,
 			ownerId: recordingOwnerId,
 			requestId: recordingRequestId,
-			projectConfig: serializeProjectConfiguration(project),
 			previousMode: previousMode ?? rawOptions.mode,
 			shouldStopPlayback: editorState.playing,
 			target: selection.target,
@@ -555,11 +549,7 @@ function ClipsSidebarInner(props: { open: boolean; class?: string }) {
 		setRecordingPreparation(false);
 
 		if (result.kind === "failed") {
-			const message =
-				result.error instanceof Error
-					? result.error.message
-					: String(result.error);
-			setRecordingPreparationError(message);
+			setRecordingPreparationError(projectSaveError(result.error, text));
 			return result;
 		}
 		if (result.kind === "cancelled") {
@@ -631,8 +621,11 @@ function ClipsSidebarInner(props: { open: boolean; class?: string }) {
 				await commands.stopPlayback();
 				setEditorState("playing", false);
 			}
-			await commands.setProjectConfig(serializeProjectConfiguration(project));
-			const count = await commands.addExistingRecordingToEditor(sourcePath);
+			const revision = await saveProjectNow();
+			const count = await commands.addExistingRecordingToEditor(
+				sourcePath,
+				revision,
+			);
 			toast.success(
 				count === 1
 					? text("Clip imported")
@@ -643,7 +636,7 @@ function ClipsSidebarInner(props: { open: boolean; class?: string }) {
 			);
 			window.location.reload();
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
+			const message = projectSaveError(error, text);
 			toast.error(`${text("Failed to import clip")}: ${message}`, {
 				id: toastId,
 			});
@@ -1156,7 +1149,7 @@ function ClipsSidebarInner(props: { open: boolean; class?: string }) {
 												onClick={() => retryRecordingPreparation?.()}
 												class="flex-none font-medium underline underline-offset-2 hover:no-underline"
 											>
-												{text("capture.tryAgain")}
+												{t("capture.tryAgain")}
 											</button>
 										</div>
 									)}
@@ -1183,7 +1176,7 @@ function ClipsSidebarInner(props: { open: boolean; class?: string }) {
 											onClick={() => void devices.refetch()}
 											class="flex-none font-medium underline underline-offset-2 hover:no-underline"
 										>
-											{text("capture.tryAgain")}
+											{t("capture.tryAgain")}
 										</button>
 									</div>
 								</Show>
@@ -1398,7 +1391,7 @@ function ClipsSidebarInner(props: { open: boolean; class?: string }) {
 														onClick={() => void displayTargets.refetch()}
 														class="mt-2 w-full text-xs font-medium underline underline-offset-2 text-gray-11 hover:text-gray-12 hover:no-underline"
 													>
-														{text("capture.tryAgain")}
+														{t("capture.tryAgain")}
 													</button>
 												</Show>
 											</Show>
@@ -1427,7 +1420,7 @@ function ClipsSidebarInner(props: { open: boolean; class?: string }) {
 														onClick={() => void windowTargets.refetch()}
 														class="mt-2 w-full text-xs font-medium underline underline-offset-2 text-gray-11 hover:text-gray-12 hover:no-underline"
 													>
-														{text("capture.tryAgain")}
+														{t("capture.tryAgain")}
 													</button>
 												</Show>
 											</Show>

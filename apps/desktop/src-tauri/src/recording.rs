@@ -2550,13 +2550,13 @@ async fn start_recording_with_camera_lock(
                 }
             };
 
-            Ok::<_, anyhow::Error>((done_fut, health_rx))
+            Ok::<_, anyhow::Error>((done_fut, health_rx, common.clock.session_id))
         }
     };
 
     let actor_task_res = AssertUnwindSafe(actor_task).catch_unwind().await;
 
-    let (actor_done_fut, health_rx) = match actor_task_res {
+    let (actor_done_fut, health_rx, session_id) = match actor_task_res {
         Ok(Ok(v)) => v,
         Ok(Err(err)) => {
             let message = format!("{err:#}");
@@ -2605,45 +2605,37 @@ async fn start_recording_with_camera_lock(
         let project_file_path = project_file_path.clone();
         async move {
             fail!("recording::wait_actor_done");
-            let disposition = {
-                let res = actor_done_fut.await;
-                info!("recording wait actor done: {:?}", &res);
-                let recording_still_active = matches!(
-                    state_mtx.read().await.recording_state,
-                    RecordingState::Active(_)
-                );
-                classify_actor_done_result(res, recording_still_active)
-            };
-            match disposition {
+            let res = actor_done_fut.await;
+            info!("recording wait actor done: {:?}", &res);
+            // A restart may have installed a new actor before this callback runs.
+            // Check ownership and perform cleanup under the same lock.
+            let mut state = state_mtx.write().await;
+            let owns_session = state
+                .current_recording()
+                .is_some_and(|recording| recording.common().clock.session_id == session_id);
+            match classify_actor_done_result(res, owns_session) {
                 ActorDoneDisposition::UserInitiatedStop => {
                     let _ = finish_upload_tx.send(());
-                    let _ = RecordingEvent::Stopped.emit(&app);
+                    if !state.is_recording_active_or_pending() {
+                        let _ = RecordingEvent::Stopped.emit(&app);
+                    }
                 }
+                ActorDoneDisposition::AlreadyHandled => {}
                 ActorDoneDisposition::UnexpectedStop { error }
                 | ActorDoneDisposition::Failed { error } => {
-                    let mut state = state_mtx.write().await;
-
                     let _ = RecordingEvent::Failed {
                         error: error.clone(),
                     }
                     .emit(&app);
-
-                    let mut dialog = MessageDialogBuilder::new(
-                        app.dialog().clone(),
-                        "An error occurred".to_string(),
-                        error.clone(),
+                    let _ = handle_recording_end(
+                        app.clone(),
+                        Err(error.clone()),
+                        &mut state,
+                        project_file_path,
                     )
-                    .kind(tauri_plugin_dialog::MessageDialogKind::Error);
-
-                    if let Some(window) = CapWindowId::RecordingControls.get(&app) {
-                        dialog = dialog.parent(&window);
-                    }
-
-                    dialog.blocking_show();
-
-                    handle_recording_end(app, Err(error), &mut state, project_file_path)
-                        .await
-                        .ok();
+                    .await;
+                    drop(state);
+                    show_recording_error(&app, error);
                 }
             }
         }
@@ -2983,6 +2975,30 @@ pub async fn toggle_manual_zoom(
     Ok(())
 }
 
+// Never wait for a modal response while recording resources are held.
+// The controls window is hidden during cleanup and cannot own the dialog.
+fn show_recording_error(app: &AppHandle, message: String) {
+    let chinese = GeneralSettingsStore::get(app)
+        .ok()
+        .flatten()
+        .and_then(|s| s.ui_language)
+        == Some(crate::general_settings::AppLanguage::SimplifiedChinese);
+    let title = if chinese {
+        "录制失败"
+    } else {
+        "Recording failed"
+    };
+    let message = match (message.as_str(), chinese) {
+        ("display", true) => "主视频轨未能保存。请检查工程目录中的音频和视频文件，确认可用后再继续剪辑。".to_owned(),
+        ("display", false) => "The main video track could not be saved. Check the audio and video files in the project folder before editing.".to_owned(),
+        ("Recording stopped unexpectedly before it was ended.", true) => "录制意外中断，请检查工程目录中已保存的文件。".to_owned(),
+        _ => message,
+    };
+    MessageDialogBuilder::new(app.dialog().clone(), title.to_string(), message)
+        .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+        .show(|_| {});
+}
+
 async fn handle_spawn_failure(
     app: &AppHandle,
     state_mtx: &MutableState<'_, App>,
@@ -3001,33 +3017,22 @@ async fn handle_spawn_failure(
     .emit(app);
 
     // DeviceNotFound errors are surfaced to the user via the frontend toast; skip the
-    // blocking native dialog so the overlay stays responsive and the error isn't repeated.
+    // native dialog so the overlay stays responsive and the error isn't repeated.
     let is_device_not_found =
         message.contains("no longer available") || message.contains("DeviceNotFound");
-
-    if !is_device_not_found {
-        let mut dialog = MessageDialogBuilder::new(
-            app.dialog().clone(),
-            "An error occurred".to_string(),
-            message.clone(),
-        )
-        .kind(tauri_plugin_dialog::MessageDialogKind::Error);
-
-        if let Some(window) = CapWindowId::RecordingControls.get(app) {
-            dialog = dialog.parent(&window);
-        }
-
-        dialog.blocking_show();
-    }
 
     let mut state = state_mtx.write().await;
     let _ = handle_recording_end(
         app.clone(),
-        Err(message),
+        Err(message.clone()),
         &mut state,
         recording_dir.to_path_buf(),
     )
     .await;
+    drop(state);
+    if !is_device_not_found {
+        show_recording_error(app, message);
+    }
 
     Ok(())
 }
@@ -3104,6 +3109,7 @@ fn mic_feed_locked(err: &anyhow::Error) -> bool {
 #[derive(Debug, PartialEq, Eq)]
 enum ActorDoneDisposition {
     UserInitiatedStop,
+    AlreadyHandled,
     UnexpectedStop { error: String },
     Failed { error: String },
 }
@@ -3120,6 +3126,7 @@ where
             error: "Recording stopped unexpectedly before it was ended.".to_string(),
         },
         Ok(()) => ActorDoneDisposition::UserInitiatedStop,
+        Err(_) if !recording_still_active => ActorDoneDisposition::AlreadyHandled,
         Err(error) => ActorDoneDisposition::Failed {
             error: error.to_string(),
         },
@@ -3258,7 +3265,18 @@ pub async fn stop_recording(app: AppHandle, state: MutableState<'_, App>) -> Res
         }
     };
 
-    handle_recording_end(app, recording_outcome, &mut state, recording_dir).await?;
+    let failure = recording_outcome.as_ref().err().cloned();
+    if let Some(error) = &failure {
+        let _ = RecordingEvent::Failed {
+            error: error.clone(),
+        }
+        .emit(&app);
+    }
+    handle_recording_end(app.clone(), recording_outcome, &mut state, recording_dir).await?;
+    drop(state);
+    if let Some(error) = failure {
+        show_recording_error(&app, error);
+    }
 
     Ok(())
 }
@@ -5267,6 +5285,12 @@ mod tests {
         let disposition = classify_actor_done_result(Ok::<(), anyhow::Error>(()), false);
 
         assert_eq!(disposition, ActorDoneDisposition::UserInitiatedStop);
+    }
+
+    #[test]
+    fn late_pipeline_failure_must_not_tear_down_another_recording() {
+        let disposition = classify_actor_done_result(Err(anyhow!("previous camera failed")), false);
+        assert_eq!(disposition, ActorDoneDisposition::AlreadyHandled);
     }
 
     #[test]
