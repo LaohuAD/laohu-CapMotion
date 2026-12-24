@@ -31,14 +31,22 @@ try {
 	const session = join(dir, "演示 session");
 	const png = join(dir, "source.png");
 	// Synthetic 64x32 blue frame. Installation checks must not open the desktop recorder.
-	writeFileSync(png, Buffer.from(
-		"iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAIAAAAt/+nTAAAACXBIWXMAAAABAAAAAQBPJcTWAAAAQElEQVR4nO3PwQkAIBDAsBPcf2UdwkcQmgnaNXPmZ1sHvGpAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQLsOpQF9G2mSIQAAAABJRU5ErkJggg==",
-		"base64",
-	));
-	const capture = (op, ...args) => run(["capture", op, "--session", session, ...args, "--json"]);
+	writeFileSync(
+		png,
+		Buffer.from(
+			"iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAIAAAAt/+nTAAAACXBIWXMAAAABAAAAAQBPJcTWAAAAQElEQVR4nO3PwQkAIBDAsBPcf2UdwkcQmgnaNXPmZ1sHvGpAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQLsOpQF9G2mSIQAAAABJRU5ErkJggg==",
+			"base64",
+		),
+	);
+	const capture = (op, ...args) =>
+		run(["capture", op, "--session", session, ...args, "--json"]);
 	assert.equal(capture("start", "--frame", png).hostInputCapture, false);
 	const cue = JSON.stringify({
-		id: "button", kind: "click", origin: "illustrated", atMs: 300, target: [0.4, 0.4, 0.2, 0.2],
+		id: "button",
+		kind: "click",
+		origin: "illustrated",
+		atMs: 300,
+		target: [0.4, 0.4, 0.2, 0.2],
 	});
 	assert.equal(capture("mark", "--event", cue).accepted, true);
 	assert.equal(capture("mark", "--event", cue).duplicate, true);
@@ -46,9 +54,16 @@ try {
 	const sealed = capture("stop", "--at-ms", "1100");
 	assert.equal(sealed.frameCount, 2);
 	assert.equal(sealed.eventCount, 1);
-	assert.equal(JSON.parse(readFileSync(sealed.manifest, "utf8")).source.durationMs, 1100);
+	assert.equal(
+		JSON.parse(readFileSync(sealed.manifest, "utf8")).source.durationMs,
+		1100,
+	);
 	// The upstream binary's update command installs software. Never probe it.
-	assert.equal(guide.manualUpdateOnly, true, "Expected a manual-update CapMotion build");
+	assert.equal(
+		guide.manualUpdateOnly,
+		true,
+		"Expected a manual-update CapMotion build",
+	);
 	const update = run(["update", "--json"]);
 	assert.equal(update.started, false);
 	assert.equal(update.completed, false);
