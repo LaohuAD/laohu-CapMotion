@@ -143,27 +143,41 @@ async function main() {
 
 		await fs.mkdir(targetDir, { recursive: true });
 
-		let downloadedFfmpeg = false;
-		const ffmpegZip = `ffmpeg-${FFMPEG_VERSION}.zip`;
-		const ffmpegZipPath = path.join(targetDir, ffmpegZip);
-		if (!(await fileExists(ffmpegZipPath))) {
-			const ffmpegZipBytes = await fetch(FFMPEG_ZIP_URL)
-				.then((r) => r.blob())
-				.then((b) => b.arrayBuffer());
-			await fs.writeFile(ffmpegZipPath, Buffer.from(ffmpegZipBytes));
-			console.log(`Downloaded ${ffmpegZip}`);
-			downloadedFfmpeg = true;
-		} else console.log(`Using cached ${ffmpegZip}`);
-
+		const ffmpegZipPath = await downloadVerifiedAsset({
+			name: `ffmpeg-${FFMPEG_VERSION}.zip`,
+			url: FFMPEG_ZIP_URL,
+			sha256:
+				"fedf38dbdd00fa189da06afb0abba69a19312412e05fa2e8e89b3c06aafebcdc",
+		});
 		const ffmpegDir = path.join(targetDir, "ffmpeg");
-		if (!(await fileExists(ffmpegDir)) || downloadedFfmpeg) {
-			await exec(
-				`Expand-Archive -Path "${ffmpegZipPath}" -DestinationPath "${targetDir}" -Force`,
-				{ shell: "powershell.exe" },
-			);
-			await fs.rm(ffmpegDir, { recursive: true, force: true }).catch(() => {});
-			await fs.rename(path.join(targetDir, FFMPEG_ZIP_NAME), ffmpegDir);
-			console.log("Extracted ffmpeg");
+		const required = [
+			"bin/ffmpeg.exe",
+			"bin/ffprobe.exe",
+			"lib/avcodec.lib",
+			"include/libavcodec/avcodec.h",
+		];
+		const marker = path.join(ffmpegDir, ".capmotion-version");
+		if (
+			(await fs.readFile(marker, "utf8").catch(() => "")) !== FFMPEG_VERSION ||
+			(await missingFiles(ffmpegDir, required)).length
+		) {
+			const staging = await fs.mkdtemp(path.join(targetDir, "ffmpeg-extract-"));
+			try {
+				await extractWindowsZip(ffmpegZipPath, staging);
+				const root = path.join(staging, FFMPEG_ZIP_NAME);
+				const missing = await missingFiles(root, required);
+				if (missing.length)
+					throw new Error(`FFmpeg archive missing ${missing.join(", ")}`);
+				await fs.writeFile(
+					path.join(root, ".capmotion-version"),
+					FFMPEG_VERSION,
+				);
+				await fs.rm(ffmpegDir, { recursive: true, force: true });
+				await fs.rename(root, ffmpegDir);
+				console.log("Extracted ffmpeg");
+			} finally {
+				await fs.rm(staging, { recursive: true, force: true });
+			}
 		} else console.log("Using cached ffmpeg");
 
 		for (const profile of ["debug", "release"]) {
@@ -466,10 +480,14 @@ async function setupWindowsOnnxRuntime() {
 		x86_64: {
 			version: "1.24.2",
 			name: "onnxruntime-win-x64-1.24.2.zip",
+			sha256:
+				"8e3e9c826375352e29cb2614fe44f3d7a4b0ff7b8028ad7a456af9d949a7e8b0",
 		},
 		aarch64: {
 			version: "1.24.2",
 			name: "onnxruntime-win-arm64-1.24.2.zip",
+			sha256:
+				"dd8180d98e5a0ead7ead99029acc80b86a8b905b9aba4cc978e388039bb5823b",
 		},
 	};
 	const asset = assets[arch];
@@ -477,7 +495,7 @@ async function setupWindowsOnnxRuntime() {
 		throw new Error(`Unsupported Windows arch for ONNX Runtime: ${arch}`);
 
 	const url = `https://github.com/microsoft/onnxruntime/releases/download/v${asset.version}/${asset.name}`;
-	const archivePath = path.join(targetDir, asset.name);
+	const archivePath = await downloadVerifiedAsset({ ...asset, url });
 	const extractDir = path.join(targetDir, asset.name.replace(/\.zip$/, ""));
 	const outputDir = path.join(targetDir, "native-deps", "onnxruntime", "lib");
 	const outputPath = path.join(outputDir, "onnxruntime.dll");
@@ -487,21 +505,9 @@ async function setupWindowsOnnxRuntime() {
 		.then((value) => value.trim())
 		.catch(() => null);
 
-	if (!(await fileExists(archivePath))) {
-		console.log(`Downloading ${asset.name}`);
-		const bytes = await fetch(url)
-			.then((r) => r.blob())
-			.then((b) => b.arrayBuffer());
-		await fs.writeFile(archivePath, Buffer.from(bytes));
-		console.log(`Downloaded ${asset.name}`);
-	} else console.log(`Using cached ${asset.name}`);
-
 	if (!(await fileExists(outputPath)) || marker !== asset.name) {
 		await fs.rm(extractDir, { recursive: true, force: true }).catch(() => {});
-		await exec(
-			`Expand-Archive -Path "${archivePath}" -DestinationPath "${targetDir}" -Force`,
-			{ shell: "powershell.exe" },
-		);
+		await extractWindowsZip(archivePath, targetDir);
 		await fs.rm(outputDir, { recursive: true, force: true }).catch(() => {});
 		await fs.mkdir(outputDir, { recursive: true });
 		const libDir = path.join(extractDir, "lib");
@@ -621,10 +627,7 @@ async function setupWindowsDxc() {
 
 	if (currentMarker !== marker || missingAssets.length > 0) {
 		await fs.rm(extractDir, { recursive: true, force: true }).catch(() => {});
-		await exec(
-			`Expand-Archive -Path "${archivePath}" -DestinationPath "${extractDir}" -Force`,
-			{ shell: "powershell.exe" },
-		);
+		await extractWindowsZip(archivePath, extractDir);
 		await fs.rm(outputDir, { recursive: true, force: true }).catch(() => {});
 		await fs.mkdir(outputDir, { recursive: true });
 		for (const file of files)
@@ -657,28 +660,32 @@ async function setupWindowsDxc() {
 	console.log("Copied DXC DLLs to target profile directories");
 }
 
+// Use the Windows inbox archive tool directly, so any extraction failure rejects.
+async function extractWindowsZip(archivePath, destination) {
+	await fs.mkdir(destination, { recursive: true });
+	const tar = path.join(
+		process.env.SystemRoot || "C:\\Windows",
+		"System32",
+		"tar.exe",
+	);
+	await execFile(tar, ["-xf", archivePath, "-C", destination]);
+}
+
 async function downloadVerifiedAsset(asset) {
 	const archivePath = path.join(targetDir, asset.name);
-	if (!(await fileExists(archivePath))) {
-		const response = await fetch(asset.url);
-		if (!response.ok)
-			throw new Error(
-				`Failed to download ${asset.name}: HTTP ${response.status}`,
-			);
-		await fs.writeFile(archivePath, Buffer.from(await response.arrayBuffer()));
-		console.log(`Downloaded ${asset.name}`);
-	} else console.log(`Using cached ${asset.name}`);
-
-	const actualHash = createHash("sha256")
-		.update(await fs.readFile(archivePath))
-		.digest("hex");
-	if (actualHash !== asset.sha256) {
+	const matches = async () =>
+		createHash("sha256")
+			.update(await fs.readFile(archivePath))
+			.digest("hex") === asset.sha256;
+	if (await fileExists(archivePath)) {
+		if (await matches()) return archivePath;
 		await fs.rm(archivePath, { force: true });
-		throw new Error(
-			`${asset.name} SHA-256 mismatch: got ${actualHash}, expected ${asset.sha256}; removed invalid cached archive`,
-		);
 	}
-
+	await downloadFile(asset.url, archivePath, { label: asset.name });
+	if (!(await matches())) {
+		await fs.rm(archivePath, { force: true });
+		throw new Error(`${asset.name} SHA-256 mismatch; removed invalid archive`);
+	}
 	return archivePath;
 }
 
@@ -763,10 +770,11 @@ async function writeLinuxTauriConfig(sonameLibs) {
 }
 
 async function missingFiles(dir, names) {
-	if (!(await fileExists(dir))) return names;
-
-	const present = new Set(await fs.readdir(dir));
-	return names.filter((name) => !present.has(name));
+	const missing = [];
+	for (const name of names) {
+		if (!(await fileExists(path.join(dir, name)))) missing.push(name);
+	}
+	return missing;
 }
 
 const MIN_MSVC_VERSION = [17, 12];
