@@ -62,6 +62,7 @@ const CSS = `
 `;
 
 type Props = {
+  durationInFrames?: number;
   /** 章节 / 小节标题（先居中当主角，再降格成左上角标签） */
   title?: string;
   /** 内容条目（≤4 条，按口播逐条生长） */

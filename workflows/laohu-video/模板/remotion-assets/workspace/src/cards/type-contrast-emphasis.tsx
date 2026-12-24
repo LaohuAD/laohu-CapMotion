@@ -118,7 +118,7 @@ const CSS = `
 }
 `;
 
-function TypeContrastEmphasisInner({ hostSrc , words = DEFAULT_WORDS , anchors = [] }: { hostSrc?: string ; words?: any ; anchors?: number[] }) {
+function TypeContrastEmphasisInner({ hostSrc , words = DEFAULT_WORDS , anchors = [] }: { hostSrc?: string ; words?: typeof DEFAULT_WORDS; anchors?: number[]; durationInFrames?: number }) {
   const CONFIG = { ...CONFIG_BASE, words: words };
   const t = useCurrentFrame() / FPS;
 

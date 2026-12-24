@@ -100,7 +100,7 @@ const CSS = `
 .ab-row.b .ab-t  { color: #F4F8F7; }
 `;
 
-function AltBlockLinesInner({ hostSrc , rows = ROWS_DEFAULT , anchors = [] }: { hostSrc?: string ; rows?: any ; anchors?: number[] }) {
+function AltBlockLinesInner({ hostSrc , rows = ROWS_DEFAULT , anchors = [] }: { hostSrc?: string ; rows?: typeof ROWS_DEFAULT; anchors?: number[]; durationInFrames?: number }) {
   const ROWS = rows;
   const t = useCurrentFrame() / FPS;
 

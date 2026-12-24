@@ -73,6 +73,7 @@ const CSS = `
 `;
 
 type Props = {
+  durationInFrames?: number;
   /** 句干（钉死不动） */
   stem?: string;
   /** 轮换词表（4~6 个；末词后收束） */

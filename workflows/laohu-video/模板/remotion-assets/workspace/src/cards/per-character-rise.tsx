@@ -82,7 +82,7 @@ const CSS = `
 }
 `;
 
-function PerCharacterRiseInner({ text = DEFAULT_TEXT , anchors = [] }: { text?: any ; anchors?: number[] } = {}) {
+function PerCharacterRiseInner({ text = DEFAULT_TEXT , anchors = [] }: { text?: string; anchors?: number[]; durationInFrames?: number } = {}) {
   const CONFIG = { ...CONFIG_BASE, text: text };
   const t = useCurrentFrame() / FPS;
 

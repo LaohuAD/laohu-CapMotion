@@ -222,11 +222,14 @@ export const Root: React.FC = () => {
           id="CardStepTimelineVertical"
           component={StepTimelineVerticalCard}
           durationInFrames={StepTimelineVerticalDefaults.durationInFrames}
+          defaultProps={StepTimelineVerticalDefaults}
           fps={30}
           width={1920}
           height={1080}
-          calculateMetadata={({ props }: { props: { durationInFrames: number } }) => ({
-            durationInFrames: props.durationInFrames,
+          calculateMetadata={({ props }) => ({
+            durationInFrames: typeof props.durationInFrames === "number"
+              ? props.durationInFrames
+              : StepTimelineVerticalDefaults.durationInFrames,
             defaultOutName: "CardStepTimelineVertical",
           })}
         />
@@ -234,11 +237,14 @@ export const Root: React.FC = () => {
           id="CardTypeContrastEmphasis"
           component={TypeContrastEmphasisCard}
           durationInFrames={TypeContrastEmphasisDefaults.durationInFrames}
+          defaultProps={TypeContrastEmphasisDefaults}
           fps={30}
           width={1920}
           height={1080}
-          calculateMetadata={({ props }: { props: { durationInFrames: number } }) => ({
-            durationInFrames: props.durationInFrames,
+          calculateMetadata={({ props }) => ({
+            durationInFrames: typeof props.durationInFrames === "number"
+              ? props.durationInFrames
+              : TypeContrastEmphasisDefaults.durationInFrames,
             defaultOutName: "CardTypeContrastEmphasis",
           })}
         />
@@ -246,11 +252,14 @@ export const Root: React.FC = () => {
           id="CardSourceConverge"
           component={SourceConvergeCard}
           durationInFrames={SourceConvergeDefaults.durationInFrames}
+          defaultProps={SourceConvergeDefaults}
           fps={30}
           width={1920}
           height={1080}
-          calculateMetadata={({ props }: { props: { durationInFrames: number } }) => ({
-            durationInFrames: props.durationInFrames,
+          calculateMetadata={({ props }) => ({
+            durationInFrames: typeof props.durationInFrames === "number"
+              ? props.durationInFrames
+              : SourceConvergeDefaults.durationInFrames,
             defaultOutName: "CardSourceConverge",
           })}
         />
@@ -258,11 +267,14 @@ export const Root: React.FC = () => {
           id="CardWordSlotCycle"
           component={WordSlotCycleCard}
           durationInFrames={WordSlotCycleDefaults.durationInFrames}
+          defaultProps={WordSlotCycleDefaults}
           fps={30}
           width={1920}
           height={1080}
-          calculateMetadata={({ props }: { props: { durationInFrames: number } }) => ({
-            durationInFrames: props.durationInFrames,
+          calculateMetadata={({ props }) => ({
+            durationInFrames: typeof props.durationInFrames === "number"
+              ? props.durationInFrames
+              : WordSlotCycleDefaults.durationInFrames,
             defaultOutName: "CardWordSlotCycle",
           })}
         />
@@ -270,11 +282,14 @@ export const Root: React.FC = () => {
           id="CardChipGridSingleSelect"
           component={ChipGridSingleSelectCard}
           durationInFrames={ChipGridSingleSelectDefaults.durationInFrames}
+          defaultProps={ChipGridSingleSelectDefaults}
           fps={30}
           width={1920}
           height={1080}
-          calculateMetadata={({ props }: { props: { durationInFrames: number } }) => ({
-            durationInFrames: props.durationInFrames,
+          calculateMetadata={({ props }) => ({
+            durationInFrames: typeof props.durationInFrames === "number"
+              ? props.durationInFrames
+              : ChipGridSingleSelectDefaults.durationInFrames,
             defaultOutName: "CardChipGridSingleSelect",
           })}
         />
@@ -282,11 +297,14 @@ export const Root: React.FC = () => {
           id="CardPerCharacterRise"
           component={PerCharacterRiseCard}
           durationInFrames={PerCharacterRiseDefaults.durationInFrames}
+          defaultProps={PerCharacterRiseDefaults}
           fps={30}
           width={1920}
           height={1080}
-          calculateMetadata={({ props }: { props: { durationInFrames: number } }) => ({
-            durationInFrames: props.durationInFrames,
+          calculateMetadata={({ props }) => ({
+            durationInFrames: typeof props.durationInFrames === "number"
+              ? props.durationInFrames
+              : PerCharacterRiseDefaults.durationInFrames,
             defaultOutName: "CardPerCharacterRise",
           })}
         />
@@ -294,11 +312,14 @@ export const Root: React.FC = () => {
           id="CardAltBlockLines"
           component={AltBlockLinesCard}
           durationInFrames={AltBlockLinesDefaults.durationInFrames}
+          defaultProps={AltBlockLinesDefaults}
           fps={30}
           width={1920}
           height={1080}
-          calculateMetadata={({ props }: { props: { durationInFrames: number } }) => ({
-            durationInFrames: props.durationInFrames,
+          calculateMetadata={({ props }) => ({
+            durationInFrames: typeof props.durationInFrames === "number"
+              ? props.durationInFrames
+              : AltBlockLinesDefaults.durationInFrames,
             defaultOutName: "CardAltBlockLines",
           })}
         />
@@ -306,11 +327,14 @@ export const Root: React.FC = () => {
           id="CardLineByLineSlide"
           component={LineByLineSlideCard}
           durationInFrames={LineByLineSlideDefaults.durationInFrames}
+          defaultProps={LineByLineSlideDefaults}
           fps={30}
           width={1920}
           height={1080}
-          calculateMetadata={({ props }: { props: { durationInFrames: number } }) => ({
-            durationInFrames: props.durationInFrames,
+          calculateMetadata={({ props }) => ({
+            durationInFrames: typeof props.durationInFrames === "number"
+              ? props.durationInFrames
+              : LineByLineSlideDefaults.durationInFrames,
             defaultOutName: "CardLineByLineSlide",
           })}
         />
@@ -318,11 +342,14 @@ export const Root: React.FC = () => {
           id="CardTitleDemoteToLabel"
           component={TitleDemoteToLabelCard}
           durationInFrames={TitleDemoteToLabelDefaults.durationInFrames}
+          defaultProps={TitleDemoteToLabelDefaults}
           fps={30}
           width={1920}
           height={1080}
-          calculateMetadata={({ props }: { props: { durationInFrames: number } }) => ({
-            durationInFrames: props.durationInFrames,
+          calculateMetadata={({ props }) => ({
+            durationInFrames: typeof props.durationInFrames === "number"
+              ? props.durationInFrames
+              : TitleDemoteToLabelDefaults.durationInFrames,
             defaultOutName: "CardTitleDemoteToLabel",
           })}
         />
@@ -330,11 +357,14 @@ export const Root: React.FC = () => {
           id="CardNumberedStepStack"
           component={NumberedStepStackCard}
           durationInFrames={NumberedStepStackDefaults.durationInFrames}
+          defaultProps={NumberedStepStackDefaults}
           fps={30}
           width={1920}
           height={1080}
-          calculateMetadata={({ props }: { props: { durationInFrames: number } }) => ({
-            durationInFrames: props.durationInFrames,
+          calculateMetadata={({ props }) => ({
+            durationInFrames: typeof props.durationInFrames === "number"
+              ? props.durationInFrames
+              : NumberedStepStackDefaults.durationInFrames,
             defaultOutName: "CardNumberedStepStack",
           })}
         />

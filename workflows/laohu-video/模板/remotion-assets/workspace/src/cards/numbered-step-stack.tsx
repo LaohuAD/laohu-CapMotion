@@ -115,7 +115,7 @@ const CSS = `
 }
 `;
 
-function NumberedStepStackInner({ hostSrc , steps = STEPS_DEFAULT , anchors = [] }: { hostSrc?: string ; steps?: any ; anchors?: number[] }) {
+function NumberedStepStackInner({ hostSrc , steps = STEPS_DEFAULT , anchors = [] }: { hostSrc?: string ; steps?: typeof STEPS_DEFAULT; anchors?: number[]; durationInFrames?: number }) {
   const STEPS = steps;
   const t = useCurrentFrame() / FPS;
 

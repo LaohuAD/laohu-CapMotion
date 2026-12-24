@@ -78,6 +78,8 @@ const DEMO_OPTIONS = ["方案 A · 全手动", "方案 B · 半自动", "方案 
 const DEMO_EQ: EqWord[] = [{ text: "每期" }, { text: "省 6 小时", accent: true }, { text: "×" }, { text: "每周 3 期" }, { text: "=" }, { text: "每月 72 小时", accent: true }];
 
 type Props = {
+  durationInFrames?: number;
+  anchors?: number[];
   /** 问题行（画面文字） */
   question?: string;
   /** 候选项（≤6，每行最多 3 枚：前 3 上排、其余下排） */

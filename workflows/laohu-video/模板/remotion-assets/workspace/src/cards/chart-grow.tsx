@@ -80,7 +80,7 @@ const CSS = `
 .bar-year { position: absolute; bottom: -30px; font-size: 15px; color: #9FB0AF; }
 `;
 
-function ChartGrowInner({ cols = COLS_DEFAULT }: { cols?: any } = {}) {
+function ChartGrowInner({ cols = COLS_DEFAULT }: { cols?: typeof COLS_DEFAULT } = {}) {
   const COLS = cols;
   const t = useCurrentFrame() / FPS;
 

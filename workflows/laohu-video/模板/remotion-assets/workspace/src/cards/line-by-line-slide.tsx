@@ -95,7 +95,7 @@ const CSS = `
 }
 `;
 
-function LineByLineSlideInner({ lines = DEFAULT_LINES , anchors = [] , durationInFrames = 180 }: { lines?: any ; anchors?: number[] } = {}) {
+function LineByLineSlideInner({ lines = DEFAULT_LINES , anchors = [] , durationInFrames = 180 }: { lines?: typeof DEFAULT_LINES; anchors?: number[]; durationInFrames?: number } = {}) {
   const CONFIG = { ...CONFIG_BASE, lines: lines };
   const TOTAL = durationInFrames / FPS;
   const t = useCurrentFrame() / FPS;
