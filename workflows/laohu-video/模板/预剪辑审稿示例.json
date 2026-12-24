@@ -69,7 +69,24 @@
       "kind": "CAPTION",
       "chapter": "01 / 三张图，讲清一个选择",
       "note": "",
-      "questionIds": []
+      "questionIds": [],
+      "screenCaptions": [
+        {
+          "start": 172,
+          "end": 176,
+          "text": "先把这三张参考图放在一起",
+          "segmentIds": [
+            "C01"
+          ],
+          "sourceRanges": [
+            {
+              "file": "示例录制.mp4",
+              "start": 310,
+              "end": 314
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "C02",
@@ -90,6 +107,23 @@
       "note": "",
       "questionIds": [
         "Q01"
+      ],
+      "screenCaptions": [
+        {
+          "start": 176,
+          "end": 180,
+          "text": "第二张保留了我们真正需要的细节",
+          "segmentIds": [
+            "C02"
+          ],
+          "sourceRanges": [
+            {
+              "file": "示例录制.mp4",
+              "start": 326,
+              "end": 330
+            }
+          ]
+        }
       ]
     },
     {
@@ -114,7 +148,29 @@
       "kind": "CAPTION",
       "chapter": "01 / 三张图，讲清一个选择",
       "note": "同一句由两个源片段组成，分别保留源时码。",
-      "questionIds": []
+      "questionIds": [],
+      "screenCaptions": [
+        {
+          "start": 180,
+          "end": 184,
+          "text": "再把这个细节带到最后的结果里",
+          "segmentIds": [
+            "C03"
+          ],
+          "sourceRanges": [
+            {
+              "file": "示例录制.mp4",
+              "start": 334,
+              "end": 336
+            },
+            {
+              "file": "示例补录.mp4",
+              "start": 28,
+              "end": 30
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "C04",
@@ -156,6 +212,23 @@
       "note": "",
       "questionIds": [
         "Q03"
+      ],
+      "screenCaptions": [
+        {
+          "start": 190,
+          "end": 194,
+          "text": "所以这里做的是筛选",
+          "segmentIds": [
+            "C05"
+          ],
+          "sourceRanges": [
+            {
+              "file": "示例录制.mp4",
+              "start": 363,
+              "end": 367
+            }
+          ]
+        }
       ]
     },
     {
@@ -175,7 +248,24 @@
       "kind": "CAPTION",
       "chapter": "03 / 用变化解释筛选",
       "note": "",
-      "questionIds": []
+      "questionIds": [],
+      "screenCaptions": [
+        {
+          "start": 194,
+          "end": 199,
+          "text": "不合适的退出 合适的留下",
+          "segmentIds": [
+            "C06"
+          ],
+          "sourceRanges": [
+            {
+              "file": "示例录制.mp4",
+              "start": 373,
+              "end": 378
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "C07",
@@ -194,7 +284,24 @@
       "kind": "CAPTION",
       "chapter": "03 / 用变化解释筛选",
       "note": "",
-      "questionIds": []
+      "questionIds": [],
+      "screenCaptions": [
+        {
+          "start": 199,
+          "end": 204,
+          "text": "最后我们得到一份可以继续使用的结果",
+          "segmentIds": [
+            "C07"
+          ],
+          "sourceRanges": [
+            {
+              "file": "示例录制.mp4",
+              "start": 382,
+              "end": 387
+            }
+          ]
+        }
+      ]
     }
   ],
   "visuals": [

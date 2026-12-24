@@ -25,6 +25,15 @@ test("preserves multi-source captions and protected no-caption events", () => {
 	assert.equal(d.segments[3].kind, "EVENT");
 	assert.equal(d.visuals[1].mode, "BASE");
 });
+test("rejects missing or misaligned screen captions", () => {
+	const data = fresh();
+	delete data.segments[0].screenCaptions;
+	assert.throws(() => validateReview(data), /缺最终屏幕字幕层/);
+	const overlap = fresh();
+	overlap.segments[0].screenCaptions[0].end += 1;
+	assert.throws(() => validateReview(overlap), /时码越界或重叠/);
+});
+
 test("rejects false timeline geometry from disjoint, duplicate or omitted caption references", () => {
 	for (const change of [
 		(d) => d.visuals[0].segmentIds.splice(1, 1),
@@ -137,7 +146,11 @@ test("embeds an actual local image and rejects a missing READY image", async () 
 test("real reviews require source audit; cut-only reviews can keep all footage without animation", () => {
 	const d = fresh();
 	d.isExample = false;
-	[...d.segments, ...d.sourceDecisions].forEach((s) =>
+	[
+		...d.segments,
+		...d.segments.flatMap((s) => s.screenCaptions ?? []),
+		...d.sourceDecisions,
+	].forEach((s) =>
 		s.sourceRanges.forEach((r) => (r.file = "/media/" + r.file)),
 	);
 	d.visuals.forEach((v) => {
